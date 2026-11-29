@@ -2,17 +2,40 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#1B1230">
-<meta name="description" content="A 90-second game about food, gut microbes, and health.">
+<meta name="description" content="A short game about food and your gut microbes.">
 <title>Gut Feeling: feed your microbes</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Grandstander:wght@800;900&family=Nunito:wght@600;700;800;900&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/style.css?v=8">
 </head>
 <body>
-<canvas id="game" aria-label="Game area. Tap or press space to jump."></canvas>
+<canvas id="game" role="img" aria-label="Game area. Tap or press Space to jump. Press P to pause."></canvas>
+
+<!-- Real buttons over the game, so a keyboard and a screen reader can reach them. -->
+<button class="hud" id="pauseBtn" type="button" aria-label="Pause" hidden>
+  <svg viewBox="0 0 24 24" aria-hidden="true"><g class="i-pause"><rect x="6" y="5" width="4.2" height="14" rx="1.4"/><rect x="13.8" y="5" width="4.2" height="14" rx="1.4"/></g><path class="i-play" d="M8 5.2v13.6a1 1 0 0 0 1.5.86l11-6.8a1 1 0 0 0 0-1.72l-11-6.8A1 1 0 0 0 8 5.2z"/></svg>
+</button>
+<button class="hud" id="muteBtn" type="button" aria-label="Sound" aria-pressed="true" hidden>
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.2L12 5.6v12.8l-4.8-3.9H4z"/><path class="i-wave" d="M15 9.2a4 4 0 0 1 0 5.6M17.4 6.8a7.4 7.4 0 0 1 0 10.4"/><path class="i-off" d="M15.4 9.4l5 5.2M20.4 9.4l-5 5.2"/></svg>
+</button>
+<button class="hudpill" id="skipBtn" type="button" hidden>Skip tutorial</button>
+
+<div id="pause" class="pausecard" role="dialog" aria-labelledby="pauseH" hidden>
+  <h2 id="pauseH">Paused</h2>
+  <p>Take your time. The gut view now shows every microbe group.</p>
+  <button class="btn" id="resumeBtn" type="button">Resume</button>
+  <div class="pauserow">
+    <button class="link" id="pauseSci" type="button">The science</button>
+    <button class="link" id="pauseQuit" type="button">Back to start</button>
+  </div>
+</div>
+
+<!-- What a sighted player sees, in words. -->
+<div id="live" class="sr" aria-live="polite" aria-atomic="true"></div>
+<div id="status" class="sr" role="group" aria-label="Game status"></div>
 
 <div id="title" class="overlay show">
   <div class="card intro">
@@ -25,64 +48,82 @@
       <span class="sw" aria-hidden="true"></span>
       <span class="tl"><b>Tutorial</b><small>A quick practice round first. Under a minute.</small></span>
     </label>
-    <button class="btn" id="startBtn">Start tutorial</button>
-    <button class="link" id="sciBtn1">The science behind the game</button>
+    <button class="btn" id="startBtn" type="button">Start tutorial</button>
+    <p class="keys">Keyboard: Space jumps. P pauses. M turns sound on or off.</p>
+    <button class="link" id="sciBtn1" type="button">The science behind the game</button>
   </div>
 </div>
 
-<div id="end" class="overlay">
+<div id="end" class="overlay" role="region" aria-label="Your results">
   <div class="card result" id="endCard"></div>
 </div>
 
-<div id="sci" class="overlay top">
+<div id="sci" class="overlay top" role="dialog" aria-modal="true" aria-labelledby="sciH">
   <div class="card sheet">
-    <button class="close" id="sciClose" aria-label="Close">×</button>
-    <h2>The science</h2>
-    <p>Trillions of microbes live in your large intestine. You cannot digest fiber, but they can. What you eat decides which of them grow.</p>
+    <button class="close" id="sciClose" type="button" aria-label="Close the science page">×</button>
+    <h2 id="sciH">The science</h2>
+    <p>Trillions of microbes live in your large intestine. Your own enzymes cannot break down most dietary fiber. Many gut microbes can. What you eat helps shape which of them grow.<br>
+      <span class="ev ev-human">Human study</span> <a href="https://pubmed.ncbi.nlm.nih.gov/27541692/" target="_blank" rel="noopener">Sender 2016</a> <a href="https://pubmed.ncbi.nlm.nih.gov/24336217/" target="_blank" rel="noopener">David 2014</a></p>
+    <p class="note">Every claim on this page carries a label: <span class="ev ev-human">Human study</span> <span class="ev ev-mouse">Mouse study</span> <span class="ev ev-culture">Lab culture</span> <span class="ev ev-review">Review</span> <span class="ev ev-food">Food composition</span> <span class="ev ev-rule">Game rule</span></p>
 
-    <h3>Three things the game tracks</h3>
-    <p><b>Diversity.</b> Different fibers feed different microbes. A varied plant diet supports more groups.</p>
-    <p><b>Butyrate.</b> Some microbes turn fiber into butyrate, a small fatty acid. It is the main fuel for the cells that line your colon.</p>
-    <p><b>Oxygen.</b> The cells of your gut lining burn butyrate, and that uses up oxygen. So the gut stays almost oxygen-free, which is what most gut microbes need. With no butyrate, oxygen leaks in, and those microbes struggle.</p>
-    <p><b>Mucus barrier.</b> A layer of mucus keeps microbes off your gut lining. When fiber runs out, some microbes eat the mucus instead. A thin barrier lets microbes reach the lining, and that drives inflammation.</p>
+    <h3>What the game models</h3>
+    <p><b>Groups with food.</b> Different fibers support different microbes. In people, changing the diet changed the gut community within days.<br>
+      <span class="ev ev-human">Human study</span> <a href="https://pubmed.ncbi.nlm.nih.gov/24336217/" target="_blank" rel="noopener">David 2014</a> <a href="https://pubmed.ncbi.nlm.nih.gov/34256014/" target="_blank" rel="noopener">Wastyk 2021</a></p>
+    <p><b>Butyrate.</b> Some microbes turn fiber into butyrate, a short-chain fatty acid. It is an important fuel for the cells that line the colon.<br>
+      <span class="ev ev-review">Review</span> <a href="https://pubmed.ncbi.nlm.nih.gov/30498100/" target="_blank" rel="noopener">Litvak 2018</a></p>
+    <p><b>Oxygen.</b> Colon-lining cells use oxygen when they burn butyrate. That helps keep the inside of the colon low in oxygen, which many gut microbes need. In mice, less butyrate left more oxygen near the lining.<br>
+      <span class="ev ev-mouse">Mouse study</span> <a href="https://pubmed.ncbi.nlm.nih.gov/28798125/" target="_blank" rel="noopener">Byndloss 2017</a></p>
+    <p><b>Mucus barrier.</b> A layer of mucus separates microbes from the colon lining. In mice fed no fiber, microbes used more of that mucus. The layer thinned, and infection came more easily.<br>
+      <span class="ev ev-mouse">Mouse study</span> <a href="https://pubmed.ncbi.nlm.nih.gov/27863247/" target="_blank" rel="noopener">Desai 2016</a></p>
+    <p><b>Gut score.</b> One number that blends the four signals above with the stomach meter. It scores the game. It does not measure health.<br>
+      <span class="ev ev-rule">Game rule</span></p>
 
     <h3>The microbes</h3>
+    <p>Eight groups stand in for hundreds of species. The game uses a short name for each group. The words in quotes are the nicknames you see in play.</p>
     <div id="sciTaxa" class="rows dark"></div>
-    <p class="note">No microbe here is a villain. Each one is a normal resident. Health depends on the balance.</p>
+    <p class="note">No microbe here is a villain. Each one is a normal resident. Food can support seven of the groups. Bilophila is the eighth. The game tracks it, and you do not need to feed it.</p>
 
     <h3>The foods</h3>
+    <p>The badge on a food shows the group that gains most in the game. Most foods support several groups. Real foods and portions vary.</p>
     <div id="sciFoods" class="rows"></div>
 
     <h3>What we simplified</h3>
-    <p>The stomach meter is a game rule. It stands for a simple truth: you can only eat so much, so what you choose matters. The badge on a food shows the group that gains most. Most foods feed several groups.</p>
-    <p>Real changes take days to weeks, and every person's gut is different. The game squeezes a day into 11 seconds. A real gut holds hundreds of species, not eight. Some links come mostly from mouse studies, such as polyphenols and Akkermansia.</p>
+    <p>These parts are game rules. No study sets their numbers: the gut score, the stomach meter, how much each food counts, the line a group must pass to count as fed, and the clock.<br>
+      <span class="ev ev-rule">Game rule</span></p>
+    <p>The game squeezes a day into 11 seconds. Real changes take days to weeks, and every person's gut is different. Much of the mechanism comes from mice and from lab cultures. It may work differently in people.</p>
 
     <h3 class="caltech">From the Mazmanian Lab at <b>Caltech</b></h3>
-    <p>A gut microbe called <i>Bacteroides fragilis</i> makes a sugar molecule that calms the immune system and protects mice from gut inflammation. Microbes do more than digest food. They talk to the body.</p>
+    <p>Some strains of <i>Bacteroides fragilis</i> make a sugar molecule called polysaccharide A. In mice, it calmed the immune system and protected against gut inflammation. Microbes do more than digest food. They also signal to the body.<br>
+      <span class="ev ev-mouse">Mouse study</span> <a href="https://pubmed.ncbi.nlm.nih.gov/18509436/" target="_blank" rel="noopener">Mazmanian 2008</a></p>
     <p><a class="caltech" href="https://sarkis.caltech.edu/" target="_blank" rel="noopener">sarkis.caltech.edu</a></p>
 
     <h3>Sources</h3>
     <ol class="refs" id="refs">
+      <li>Belenguer A, et al. Two routes of metabolic cross-feeding between Bifidobacterium adolescentis and butyrate-producing anaerobes from the human gut. <i>Appl Environ Microbiol</i>. 2006. <a href="https://pubmed.ncbi.nlm.nih.gov/16672507/" target="_blank" rel="noopener">PubMed</a></li>
+      <li>Byndloss MX, et al. Microbiota-activated PPAR-&gamma; signaling inhibits dysbiotic Enterobacteriaceae expansion. <i>Science</i>. 2017. <a href="https://pubmed.ncbi.nlm.nih.gov/28798125/" target="_blank" rel="noopener">PubMed</a></li>
       <li>David LA, et al. Diet rapidly and reproducibly alters the human gut microbiome. <i>Nature</i>. 2014. <a href="https://pubmed.ncbi.nlm.nih.gov/24336217/" target="_blank" rel="noopener">PubMed</a></li>
       <li>Desai MS, et al. A dietary fiber-deprived gut microbiota degrades the colonic mucus barrier and enhances pathogen susceptibility. <i>Cell</i>. 2016. <a href="https://pubmed.ncbi.nlm.nih.gov/27863247/" target="_blank" rel="noopener">PubMed</a></li>
+      <li>Devkota S, et al. Dietary-fat-induced taurocholic acid promotes pathobiont expansion and colitis in Il10&minus;/&minus; mice. <i>Nature</i>. 2012. <a href="https://pubmed.ncbi.nlm.nih.gov/22722865/" target="_blank" rel="noopener">PubMed</a></li>
+      <li>Everard A, et al. Cross-talk between Akkermansia muciniphila and intestinal epithelium controls diet-induced obesity. <i>Proc Natl Acad Sci U S A</i>. 2013. <a href="https://pubmed.ncbi.nlm.nih.gov/23671105/" target="_blank" rel="noopener">PubMed</a></li>
+      <li>Litvak Y, Byndloss MX, B&auml;umler AJ. Colonocyte metabolism shapes the gut microbiota. <i>Science</i>. 2018. <a href="https://pubmed.ncbi.nlm.nih.gov/30498100/" target="_blank" rel="noopener">PubMed</a></li>
+      <li>Lopez-Siles M, et al. Cultured representatives of two major phylogroups of human colonic Faecalibacterium prausnitzii can utilize pectin, uronic acids, and host-derived substrates for growth. <i>Appl Environ Microbiol</i>. 2012. <a href="https://pubmed.ncbi.nlm.nih.gov/22101049/" target="_blank" rel="noopener">PubMed</a></li>
+      <li>Mazmanian SK, Round JL, Kasper DL. A microbial symbiosis factor prevents intestinal inflammatory disease. <i>Nature</i>. 2008. <a href="https://pubmed.ncbi.nlm.nih.gov/18509436/" target="_blank" rel="noopener">PubMed</a></li>
+      <li>Roopchand DE, et al. Dietary polyphenols promote growth of the gut bacterium Akkermansia muciniphila and attenuate high-fat diet-induced metabolic syndrome. <i>Diabetes</i>. 2015. <a href="https://pubmed.ncbi.nlm.nih.gov/25845659/" target="_blank" rel="noopener">PubMed</a></li>
+      <li>Sender R, Fuchs S, Milo R. Revised estimates for the number of human and bacteria cells in the body. <i>PLoS Biol</i>. 2016. <a href="https://pubmed.ncbi.nlm.nih.gov/27541692/" target="_blank" rel="noopener">PubMed</a></li>
+      <li>Sheridan PO, et al. Polysaccharide utilization loci and nutritional specialization in a dominant group of butyrate-producing human colonic Firmicutes. <i>Microb Genom</i>. 2016. <a href="https://pubmed.ncbi.nlm.nih.gov/28348841/" target="_blank" rel="noopener">PubMed</a></li>
+      <li>Sokol H, et al. Faecalibacterium prausnitzii is an anti-inflammatory commensal bacterium identified by gut microbiota analysis of Crohn disease patients. <i>Proc Natl Acad Sci U S A</i>. 2008. <a href="https://pubmed.ncbi.nlm.nih.gov/18936492/" target="_blank" rel="noopener">PubMed</a></li>
       <li>Sonnenburg ED, et al. Diet-induced extinctions in the gut microbiota compound over generations. <i>Nature</i>. 2016. <a href="https://pubmed.ncbi.nlm.nih.gov/26762459/" target="_blank" rel="noopener">PubMed</a></li>
+      <li>Vandeputte D, et al. Prebiotic inulin-type fructans induce specific changes in the human gut microbiota. <i>Gut</i>. 2017. <a href="https://pubmed.ncbi.nlm.nih.gov/28213610/" target="_blank" rel="noopener">PubMed</a></li>
       <li>Wastyk HC, et al. Gut-microbiota-targeted diets modulate human immune status. <i>Cell</i>. 2021. <a href="https://pubmed.ncbi.nlm.nih.gov/34256014/" target="_blank" rel="noopener">PubMed</a></li>
       <li>Ze X, et al. Ruminococcus bromii is a keystone species for the degradation of resistant starch in the human colon. <i>ISME J</i>. 2012. <a href="https://pubmed.ncbi.nlm.nih.gov/22343308/" target="_blank" rel="noopener">PubMed</a></li>
-      <li>Devkota S, et al. Dietary-fat-induced taurocholic acid promotes pathobiont expansion and colitis in Il10−/− mice. <i>Nature</i>. 2012. <a href="https://pubmed.ncbi.nlm.nih.gov/22722865/" target="_blank" rel="noopener">PubMed</a></li>
-      <li>Vandeputte D, et al. Prebiotic inulin-type fructans induce specific changes in the human gut microbiota. <i>Gut</i>. 2017. <a href="https://pubmed.ncbi.nlm.nih.gov/28213610/" target="_blank" rel="noopener">PubMed</a></li>
-      <li>Lopez-Siles M, et al. Cultured representatives of two major phylogroups of human colonic Faecalibacterium prausnitzii can utilize pectin, uronic acids, and host-derived substrates for growth. <i>Appl Environ Microbiol</i>. 2012. <a href="https://pubmed.ncbi.nlm.nih.gov/22101049/" target="_blank" rel="noopener">PubMed</a></li>
-      <li>Roopchand DE, et al. Dietary polyphenols promote growth of the gut bacterium Akkermansia muciniphila and attenuate high-fat diet-induced metabolic syndrome. <i>Diabetes</i>. 2015. <a href="https://pubmed.ncbi.nlm.nih.gov/25845659/" target="_blank" rel="noopener">PubMed</a></li>
-      <li>Byndloss MX, et al. Microbiota-activated PPAR-&gamma; signaling inhibits dysbiotic Enterobacteriaceae expansion. <i>Science</i>. 2017. <a href="https://pubmed.ncbi.nlm.nih.gov/28798125/" target="_blank" rel="noopener">PubMed</a></li>
-      <li>Litvak Y, Byndloss MX, B&auml;umler AJ. Colonocyte metabolism shapes the gut microbiota. <i>Science</i>. 2018. <a href="https://pubmed.ncbi.nlm.nih.gov/30498100/" target="_blank" rel="noopener">PubMed</a></li>
-      <li>Mazmanian SK, Round JL, Kasper DL. A microbial symbiosis factor prevents intestinal inflammatory disease. <i>Nature</i>. 2008. <a href="https://pubmed.ncbi.nlm.nih.gov/18509436/" target="_blank" rel="noopener">PubMed</a></li>
     </ol>
     <p class="note">The gut wall drawing follows the layout of a figure in Litvak, Byndloss and B&auml;umler (2018).</p>
-    <p class="note">This game is for learning. It is not medical advice.</p>
+    <p class="note">This game is for learning. It is a simulation. It is not medical advice.</p>
   </div>
 </div>
 
-<script src="js/sim.js"></script>
-<script src="js/art.js"></script>
-<script src="js/game.js"></script>
+<script src="js/sim.js?v=8"></script>
+<script src="js/art.js?v=8"></script>
+<script src="js/game.js?v=8"></script>
 </body>
 </html>

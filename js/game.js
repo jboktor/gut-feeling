@@ -2,7 +2,8 @@
 (function () {
   'use strict';
   var S = window.GutSim, A = window.GutArt;
-  var FOODS = S.FOODS, TAXA = S.TAXA, NUT = S.NUTRIENTS, QUIET = S.QUIET, FED = S.FED;
+  var FOODS = S.FOODS, TAXA = S.TAXA, NUT = S.NUTRIENTS, QUIET = S.QUIET, FED = S.FED, REFS = S.REFS, EVID = S.EVIDENCE;
+  var NGROUPS = TAXA.length - 1; // the groups food can support. Bilophila is not a target.
   var clamp = A.clamp, TAU = Math.PI * 2;
   var FONT = '"Nunito", ui-rounded, "SF Pro Rounded", "Segoe UI", system-ui, -apple-system, sans-serif';
   var FONT_D = '"Grandstander", ' + FONT;
@@ -37,10 +38,10 @@
   };
 
   var cv = document.getElementById('game'), ctx = cv.getContext('2d');
-  var W = 0, H = 0, DPR = 1, L = null, st = null, paused = false;
+  var W = 0, H = 0, DPR = 1, L = null, st = null, paused = false, userPaused = false, uiKey = '', statusT = 0, liveT = -9;
   function $(id) { return document.getElementById(id); }
-  // No game text goes below 10.5px, whatever the screen size.
-  function font(w, px) { return w + ' ' + Math.max(10.5, px).toFixed(1) + 'px ' + FONT; }
+  // No game text goes below 11px, whatever the screen size.
+  function font(w, px) { return w + ' ' + Math.max(11, px).toFixed(1) + 'px ' + FONT; }
   function fontD(w, px) { return w + ' ' + Math.max(11, px).toFixed(1) + 'px ' + FONT_D; }
   var calm = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   if (document.fonts && document.fonts.load) {
@@ -74,6 +75,7 @@
     good: function () { tone(660, 680, 0.1, 'triangle', 0.14); tone(990, 1000, 0.16, 'triangle', 0.12, 0.08); },
     live: function () { tone(520, 540, 0.1, 'triangle', 0.13); tone(780, 800, 0.1, 'triangle', 0.11, 0.07); tone(1040, 1050, 0.14, 'triangle', 0.1, 0.14); },
     junk: function () { tone(210, 120, 0.2, 'square', 0.06); },
+    tick: function () { tone(600, 610, 0.05, 'sine', 0.06); },
     star: function () { tone(784, 790, 0.1, 'triangle', 0.13); tone(1047, 1050, 0.1, 'triangle', 0.12, 0.09); tone(1319, 1320, 0.22, 'triangle', 0.11, 0.18); },
     bump: function () { tone(160, 110, 0.12, 'sine', 0.12); },
     lesson: function () { tone(700, 720, 0.09, 'sine', 0.08); tone(930, 940, 0.14, 'sine', 0.07, 0.08); },
@@ -104,8 +106,14 @@
     var u = clamp(Math.min(gut.w / 390, gut.h / 440), 0.8, 1.35);
     L = { land: land, stage: stage, world: world, gut: gut, s: s, u: u, vw: world.w / s, vh: world.h / s };
     L.pad = 8 * u; L.legY = 21 * u; L.rowH = 23 * u;
-    L.gaugeY = L.legY + 2 * L.rowH + 4 * u;
-    L.lumTop = L.gaugeY + 21 * u;
+    // Four names to a row where they fit at a readable size. Three where they do not.
+    ctx.font = font(800, 11);
+    var longest = 0;
+    TAXA.forEach(function (t) { longest = Math.max(longest, ctx.measureText(t.short).width); });
+    L.cols = (gut.w - L.pad * 2) / 4 - 24 * u >= longest ? 4 : 3;
+    L.gaugeY = L.legY + Math.ceil(TAXA.length / L.cols) * L.rowH + 4 * u;
+    L.fullTop = L.gaugeY + 21 * u; // bottom of the full community panel, shown when paused or teaching
+    L.lumTop = 46 * u;             // bottom of the short header shown during play
     // The bottom of the gut view is tissue: lining cells on top, crypts dipping
     // into the wall, and a blood vessel. Everything above is the lumen.
     L.cellH = clamp(gut.h * 0.058, 20 * u, 27 * u);
@@ -117,6 +125,7 @@
     // microbes drawn per unit of abundance: more when there is room
     L.per = clamp(Math.round(gut.w * (L.epiTop - L.mucMax * 0.6 - L.lumTop) / 5600), 9, 14);
     buildSprites();
+    placeButtons();
     if (old && st) {
       var kx = gut.w / old.gut.w, ky = gut.h / old.gut.h;
       st.agents.forEach(function (a) { a.x *= kx; a.y *= ky; });
@@ -225,6 +234,78 @@
     return L.surfY(x) + (0.16 + 0.5 * (1 - M)) * L.valY(x) - L.mucMax * M;
   }
 
+  /* ---------------- real buttons, pause, and text for screen readers ---------------- */
+  // Sound, Pause and Skip are real buttons laid over the canvas, so a keyboard
+  // or a screen reader can reach them.
+  function placeButtons() {
+    var w = L.world, u = L.u, pad = 10 * u, d = 30 * u, top = w.y + pad;
+    function put(el, x, y) { el.style.left = x + 'px'; el.style.top = y + 'px'; el.style.width = d + 'px'; el.style.height = d + 'px'; }
+    put($('muteBtn'), w.x + w.w - pad - d, top);
+    put($('pauseBtn'), w.x + w.w - pad - d * 2 - 7 * u, top);
+    var sk = $('skipBtn');
+    sk.style.right = (W - (w.x + w.w - pad)) + 'px'; sk.style.top = (top + d + 6 * u) + 'px';
+    sk.style.fontSize = Math.max(12, 12.5 * u) + 'px';
+    var pc = $('pause'), pcw = Math.min(w.w - 28, 340);
+    pc.style.left = (w.x + (w.w - pcw) / 2) + 'px'; pc.style.width = pcw + 'px'; pc.style.top = (w.y + 68 * u) + 'px';
+  }
+  function syncUi() {
+    var playing = st.mode === 'play' || st.mode === 'ending', ready = st.day >= 2;
+    $('pauseBtn').hidden = !playing;
+    $('muteBtn').hidden = !playing;
+    $('pauseBtn').setAttribute('aria-label', userPaused ? 'Resume' : 'Pause');
+    $('pauseBtn').classList.toggle('on', userPaused);
+    $('skipBtn').hidden = !(st.mode === 'play' && training);
+    $('skipBtn').textContent = ready ? 'Play the real game' : 'Skip tutorial';
+    $('skipBtn').classList.toggle('ready', ready);
+    $('muteBtn').setAttribute('aria-pressed', muted ? 'false' : 'true');
+    $('muteBtn').classList.toggle('off', muted);
+  }
+  function setPaused(v) {
+    if (v && st.mode !== 'play') return;
+    // A lesson already freezes the run. Pausing there keeps the card up until you continue.
+    if (v && st.lesson) { holdLesson(); return; }
+    if (!!v === userPaused) return;
+    userPaused = !!v; last = 0;
+    $('pause').hidden = !userPaused;
+    if (userPaused) { $('resumeBtn').focus(); announce('Paused. Every microbe group and its bar is showing.'); }
+    else { dropFocus(); announce('Resumed.'); }
+  }
+  // A button that has just been hidden must not keep the keyboard. Space has to jump.
+  function dropFocus() { var el = document.activeElement; if (el && el !== document.body && el.blur) el.blur(); }
+  function holdLesson() {
+    var les = st.lesson;
+    if (!les || les.hold) return;
+    les.hold = true;
+    announce('This card will stay until you continue. Tap or press Space to continue.');
+  }
+  function toggleMute() {
+    muted = !muted;
+    try { localStorage.setItem('gf_mute', muted ? '1' : '0'); } catch (err) {}
+    syncUi();
+  }
+  // Short spoken updates. A screen reader hears what a sighted player sees.
+  function announce(text) { var el = $('live'); el.textContent = ''; el.textContent = text; }
+  function goalSpoken(g) {
+    if (!g) return '';
+    if (g.done) return 'Today\'s goal is done.';
+    if (g.type === 'feed') {
+      return 'Goal: eat ' + g.need + ' of ' + PLANTS.filter(function (f) { return f.feeds === g.group; }).map(function (f) { return f.name.toLowerCase(); }).join(' or ') +
+        ', for ' + S.TAXON_BY_ID[g.group].name + '. ' + g.got + ' of ' + g.need + ' so far.';
+    }
+    if (g.type === 'dodge') return 'Goal: skip ' + g.need + ' junk foods. ' + g.got + ' of ' + g.need + ' so far.';
+    return 'Goal: eat ' + g.need + ' different plants. ' + g.got + ' of ' + g.need + ' so far.';
+  }
+  function statusText() {
+    if (st.mode !== 'play' && st.mode !== 'ending') return '';
+    var full = st.stomach >= STOMACH.full ? ', full' : st.stomach < STOMACH.hungry ? ', empty' : '';
+    return 'Day ' + st.day + ' of ' + st.days + '. Gut score ' + Math.round(st.sim.H) + ' out of 100. Stomach meter ' +
+      Math.round(st.stomach / STOMACH.max * 100) + ' percent' + full + '. ' + st.sim.fed + ' of ' + NGROUPS + ' groups have food. ' + goalSpoken(st.goal);
+  }
+  // The full community panel shows whenever the run is not moving.
+  function showDetail() { return (st.mode !== 'play' && st.mode !== 'ending') || userPaused || !!st.lesson; }
+  var hdrK = 1, hdrT = 0, autoPause = true;
+  function hdrBottom() { return L.lumTop + (L.fullTop - L.lumTop) * hdrK; }
+
   var spr = { food: {}, mic: {}, bokeh: {} };
   function buildSprites() {
     FOODS.forEach(function (f) {
@@ -265,7 +346,8 @@
       lesson: null, lessonQ: [], lessonCool: 0, taught: {}, evTaught: {}, H0: 0, fx: [], ripples: [],
       stomach: STOMACH.start, fullN: 0, hungryT: 0, floats: [],
       goal: null, stars: 0, goalsN: 0, lastFeed: null,
-      o2: [], o2Acc: 0, ox: 0, gfl: [], evN: 0, lessonN: 0, taughtN: 0, dust: [], dustAcc: 0, ate: null
+      o2: [], o2Acc: 0, ox: 0, gfl: [], evN: 0, lessonN: 0, taughtN: 0, dust: [], dustAcc: 0, ate: null,
+      acc: { n: 0, div: 0, B: 0, M: 0, I: 0, hunger: 0, stuffed: 0 }
     };
     st.days = training ? TUTOR_DAYS : DAYS; st.runLen = st.days * DAY_LEN;
     st.nextSpawn = st.dist + 250;
@@ -384,8 +466,10 @@
   }
 
   /* ---------------- messages ---------------- */
-  function say(text, color, prio) {
-    st.msgs.push({ text: text, color: color || '#FFFFFF', prio: prio || 1, age: 0 });
+  function say(text, color, prio, food) {
+    // Only the newest food note waits its turn. An old one would be read against the wrong food.
+    if (food) st.msgs = st.msgs.filter(function (m) { return !m.food; });
+    st.msgs.push({ text: text, color: color || '#FFFFFF', prio: prio || 1, age: 0, food: food || null });
     while (st.msgs.length > 2) {
       var k = -1;
       for (var i = 0; i < st.msgs.length; i++) if (st.msgs[i].prio === 1) { k = i; break; }
@@ -420,15 +504,15 @@
   }
   function goalText(g) {
     if (g.done) return 'Goal done';
-    if (g.type === 'feed') return 'Feed ' + S.TAXON_BY_ID[g.group].short;
-    if (g.type === 'dodge') return 'Skip junk';
-    return 'Different plants';
+    if (g.type === 'feed') return 'Feed ' + S.TAXON_BY_ID[g.group].short + ':';
+    if (g.type === 'dodge') return 'Skip junk foods';
+    return 'Eat different plants';
   }
   function goalStep(g) {
     if (!g || g.done) return;
     g.got++; g.pulse = 1;
     if (g.got >= g.need) {
-      g.done = true; st.stars++; sfx.star();
+      g.done = true; st.stars++; sfx.star(); announce('Goal done. You earned a star.');
       st.floats.push({ text: 'Goal done', x: CHAR_X + 46, y: 86, t: 0, col: '#FFD86B', star: true });
     }
   }
@@ -443,16 +527,17 @@
   function foodLesson(food, main) {
     return { delay: 0.27, food: food, steps: [{
       hole: 'gut', card: 'world', icon: food.id, title: food.name, chip: food.key, text: NUT[main].teach,
-      taxa: NUT[main].feeds, color: NUT[main].color, min: 0.6, auto: st.taughtN++ === 0 ? 3.4 : 2.3
+      taxa: NUT[main].feeds, color: NUT[main].color, ev: NUT[main].ev, min: 0.6, auto: st.taughtN++ === 0 ? 3.4 : 2.3
     }] };
   }
+  // Two taps, then you are running. Everything else is taught as it happens.
   // Two taps, then you are running. Everything else is taught as it happens.
   function tourLesson() {
     return { delay: 0.4, tour: true, steps: [
       { hole: 'world', card: 'gut', title: 'Tap to jump', min: 0.5,
         text: 'Jump to grab a food up high. Hop over a food on the ground to skip it. Tap again in the air to jump further.' },
-      { hole: 'gut', card: 'world', title: 'Feed your gut', min: 0.5, cta: 'Tap to start running',
-        text: 'Each food feeds a different microbe. The badge shows which. Keep all 8 groups fed.' }
+      { hole: 'gut', card: 'world', title: 'Feed your gut community', min: 0.5, cta: 'Tap to start running',
+        text: 'Different foods support different parts of the community. Mix your plant foods and watch what changes.' }
     ] };
   }
   // In training, a first-time event pauses the game and explains itself.
@@ -470,6 +555,8 @@
   function openLesson(les) {
     les.i = 0; les.t = 0; les.arrived = false; les.simT = 0;
     st.lesson = les; st.lessonN++;
+    st.msg = null; st.msgs = []; // an older note must not sit beside a new lesson
+    announce(les.steps[0].title + '. ' + les.steps[0].text + (les.steps[0].auto ? ' Press P to keep this card open.' : ' Tap or press Space to continue.'));
     sfx.lesson();
   }
   function closeLesson() {
@@ -482,14 +569,14 @@
   function advanceLesson() {
     var les = st.lesson;
     if (les.t < les.steps[les.i].min) return;
-    if (les.i < les.steps.length - 1) { les.i++; les.t = 0; sfx.lesson(); }
+    if (les.i < les.steps.length - 1) { les.i++; les.t = 0; sfx.lesson(); announce(les.steps[les.i].title + '. ' + les.steps[les.i].text + ' Tap or press Space to continue.'); }
     else closeLesson();
   }
   function updateLesson(dt) {
     var les = st.lesson, live = false, stp = les.steps[les.i];
     les.t += dt;
     // Most lessons close on their own. A tap only closes them sooner.
-    if (stp.auto && les.t >= stp.auto) { closeLesson(); return; }
+    if (stp.auto && !les.hold && les.t >= stp.auto) { closeLesson(); return; }
     if (les.food) {
       if (!les.arrived && les.t >= 0.55) {
         les.arrived = true; les.simT = 1.8; les.n0 = {};
@@ -520,72 +607,73 @@
     }
   }
 
+  // Things worth saying as they happen. Each says "in this model" where it is a
+  // model, and names the kind of evidence behind it.
   function milestones() {
     var sim = st.sim, f = st.flags, a = sim.a;
     if (sim.M < 0.42 && !f.mucus) {
       f.mucus = true;
-      tell('mucus', 'Your mucus barrier is thin', 'You went a while without fiber. Hungry microbes are eating the mucus that shields your gut lining.',
-        'No fiber for a while. Hungry microbes are eating your mucus barrier.', '#FF9B8A', { mark: 'mucus', taxa: ['bacteroides'] });
+      tell('mucus', 'The mucus barrier is thinning', 'In this model, a long gap without fiber lets some microbes use more of the mucus that shields the colon lining. Mouse studies showed this.',
+        'Low fiber for a while. In this model, microbes are using more of the mucus barrier.', '#FF9B8A', { mark: 'mucus', taxa: ['bacteroides'], ev: 'mouse' });
     }
-    if (sim.M > 0.66 && f.mucus) { f.mucus = false; say('Fiber is back. Your mucus barrier is rebuilding.', '#8FF0DC', 2); }
+    if (sim.M > 0.66 && f.mucus) { f.mucus = false; say('Fiber is back. In this model, the mucus barrier rebuilds.', '#8FF0DC', 2); }
     if (sim.I > 0.5 && !f.inf) {
       f.inf = true;
-      tell('inf', 'Your gut lining is inflamed', 'With the barrier thin, microbes touch the lining. Your immune system fights back, and your health drops.',
-        'Microbes are reaching the gut lining. It is inflamed.', '#FF8A8A', { mark: 'lining' });
+      tell('inf', 'The lining is reacting', 'With a thin barrier, microbes get closer to the lining. In this model that adds inflammation and lowers your gut score.',
+        'Microbes are close to the lining. The model adds inflammation.', '#FF8A8A', { mark: 'lining', ev: 'mouse' });
     }
     if (sim.I < 0.2) f.inf = false;
     if (sim.ox > 0.72 && st.t > 12 && !f.ox) {
       f.ox = true;
-      tell('ox', 'Oxygen is leaking in', 'Your gut lining burns butyrate with oxygen. With no butyrate, oxygen leaks into the gut. Microbes that need an oxygen-free home struggle.',
-        'No butyrate. Oxygen is leaking into your gut.', '#FF8A8A', { mark: 'lining' });
+      tell('ox', 'More oxygen near the lining', 'Colon-lining cells use up oxygen when they burn butyrate. With less butyrate, more oxygen can reach the microbes nearby. Many of them do poorly in oxygen.',
+        'Less butyrate. In this model, more oxygen reaches the microbes near the lining.', '#FF8A8A', { mark: 'lining', ev: 'mouse' });
     }
     if (sim.ox < 0.3) f.ox = false;
     if (a.bilophila > 0.72 && !f.bil) {
       f.bil = true;
-      tell('bil', 'Bilophila is taking over', 'It thrives on the bile that fatty food brings. When one group takes over, diversity falls.',
-        'Bilophila is blooming on bile from all that fat.', '#D9A6FF', { taxa: ['bilophila'] });
+      tell('bil', 'Bilophila is increasing', 'In mouse studies, some saturated fats changed bile acids in ways that favored Bilophila wadsworthia.',
+        'Bilophila is increasing in this model.', '#FFB08A', { taxa: ['bilophila'], ev: 'mouse' });
     }
     if (a.bilophila < 0.4) f.bil = false;
     if (sim.B > 0.72 && !f.but) {
       f.but = true;
-      tell('but', 'Butyrate is flowing', 'See the gold dots? Microbes make butyrate from fiber. It is the main fuel for your gut lining.',
-        'Butyrate is flowing. It fuels your gut lining.', '#FFD86B', { taxa: ['faecali', 'roseburia'], mark: 'lining' });
+      tell('but', 'Butyrate is flowing', 'The gold dots are butyrate, a short-chain fatty acid. Microbes make it from fiber. It is an important fuel for colon-lining cells.',
+        'Butyrate is flowing. It is an important fuel for colon-lining cells.', '#FFD86B', { taxa: ['faecali', 'roseburia'], mark: 'lining', ev: 'review' });
     }
     if (sim.B < 0.4) f.but = false;
-    if (sim.fed === TAXA.length && !f.rich && st.t > 14) {
+    if (sim.fed === NGROUPS && !f.rich && st.t > 14) {
       f.rich = true;
-      tell('rich', 'All 8 groups are fed', 'Different fibers feed different microbes. A varied plant diet keeps them all going. That is diversity.',
-        'All 8 groups are fed. That is a diverse gut.', '#8FF0DC', {});
+      tell('rich', 'Your community is well supported', 'A mix of plant foods is giving every group in this model something to use.',
+        'Every group in this model has food. Your mix is working.', '#8FF0DC', { ev: 'rule' });
     }
-    if (sim.fed < TAXA.length - 1) f.rich = false;
+    if (sim.fed < NGROUPS - 1) f.rich = false;
     TAXA.forEach(function (t) {
       var q = a[t.id] < QUIET;
       if (q && !st.quiet[t.id] && t.id !== 'lacto' && t.id !== 'bilophila' && st.t - st.lastQuiet > 6) {
         st.lastQuiet = st.t;
-        tell('quiet', t.name + ' went quiet', 'It ran out of its food. It needs ' + t.needs + '.',
-          t.name + ' went quiet. It needs ' + t.needs + '.', t.color, { taxa: [t.id] });
+        tell('quiet', t.name + ' is less active', 'In this model it has run low on food. Try ' + t.needs + '.',
+          t.name + ' is less active in this model. Try ' + t.needs + '.', t.color, { taxa: [t.id], ev: 'rule' });
       }
       st.quiet[t.id] = q;
     });
     if (st.stomach >= STOMACH.full && !f.full) {
       f.full = true;
-      tell('full', 'Your stomach is full', 'Eating more now only hurts your health. Skip foods until it empties. Save room for what your microbes need.',
-        st.told.full ? '' : 'Stomach full. Skip foods until it empties.', '#FFB02E', { hole: 'stomach' });
+      tell('full', 'Your stomach meter is full', 'This is a game rule. Extra food now lowers your gut score until the meter falls. Save room for foods your community can use.',
+        st.told.full ? '' : 'Stomach meter full. In this game, extra food lowers your score.', '#FFB02E', { hole: 'stomach', ev: 'rule' });
       st.told.full = true;
     }
     if (st.stomach < STOMACH.full - 12) f.full = false;
     if (st.stomach < STOMACH.hungry && !f.hungry) {
       f.hungry = true;
-      tell('hungry', 'You are running on empty', 'Skipping everything does not work either. You and your microbes both need food.',
-        'You are running on empty. Eat something.', '#FF8A7A', { hole: 'stomach' });
+      tell('hungry', 'Your stomach meter is empty', 'This is a game rule. Skipping every food lowers your gut score too.',
+        'Stomach meter empty. In this game, that lowers your score.', '#FF8A7A', { hole: 'stomach', ev: 'rule' });
     }
     if (st.stomach > STOMACH.hungry + 12) f.hungry = false;
     if (training && !st.evTaught.health && Math.abs(sim.H - st.H0) > 7) {
       var up = sim.H > st.H0;
-      tell('health', up ? 'Your health is rising' : 'Your health is dropping',
-        up ? 'Health follows your gut with a delay. Your microbes are well fed, so it climbs.'
-           : 'Health follows your gut with a delay. One snack did not do this. The pattern did.',
-        '', up ? '#5BF0A5' : '#FF8A7A', { hole: 'health' });
+      tell('health', up ? 'Your gut score is rising' : 'Your gut score is dropping',
+        'The score follows your gut community with a delay. One food did not do this. The pattern did.',
+        '', up ? '#5BF0A5' : '#FF8A7A', { hole: 'health', ev: 'rule' });
     }
   }
 
@@ -618,7 +706,7 @@
     st.eaten[f.id] = (st.eaten[f.id] || 0) + 1;
     if (gl && !gl.done) {
       if (gl.type === 'feed' && food.feeds === gl.group) goalStep(gl);
-      else if (gl.type === 'variety' && food.kind !== 'junk' && !gl.seen[food.id]) { gl.seen[food.id] = true; goalStep(gl); }
+      else if (gl.type === 'variety' && food.kind === 'plant' && !gl.seen[food.id]) { gl.seen[food.id] = true; goalStep(gl); }
     }
     if (food.kind === 'junk') sfx.junk(); else if (food.kind === 'ferment') sfx.live(); else sfx.good();
   }
@@ -639,7 +727,8 @@
         });
       }
     }
-    if (!quiet && (!st.told[food.id] || (!st.msg && !st.msgs.length))) say(food.fact, NUT[main].color, 1);
+    if (!quiet && (!st.told[food.id] || (!st.msg && !st.msgs.length))) say(food.fact, NUT[main].color, 1, food.id);
+    if (!quiet && st.clock - liveT > 5) { liveT = st.clock; announce('Ate ' + food.name + '. ' + food.fact); }
     st.told[food.id] = true;
   }
 
@@ -678,7 +767,8 @@
     if (day !== st.day && st.mode === 'play') {
       st.day = day; st.banner = { text: 'Day ' + day, t: 0 }; sfx.day();
       st.goal = newGoal(day);
-      if (st.goal) tell('goal', "Today's goal", 'Each day has one goal. Finish it to earn a star. Goals point you at what your gut needs.', '', '#FFD86B', { hole: 'goal', card: 'gut' });
+      if (st.goal) tell('goal', "Today's goal", 'Each day has one goal. Finish it to earn a star.', '', '#FFD86B', { hole: 'goal', card: 'gut', ev: 'rule' });
+      announce('Day ' + day + '. ' + goalSpoken(st.goal));
     }
     var target = training ? 122 : fastSpeed(clamp(st.t / st.runLen, 0, 1));
     st.speed += (target - st.speed) * Math.min(1, dt * 1.5);
@@ -721,6 +811,7 @@
     }
 
     sim.step(dt);
+    var ac = st.acc; ac.n++; ac.div += sim.div; ac.B += sim.B; ac.M += sim.M; ac.I += sim.I; ac.hunger += sim.hunger; ac.stuffed += sim.stuffed;
     st.shownH += (sim.H - st.shownH) * Math.min(1, dt * 6);
     st.histT -= dt;
     if (st.histT <= 0) { st.histT = 0.5; st.hist.push(sim.H); }
@@ -797,7 +888,7 @@
       // During a lesson, the group it is about drifts to the middle so you can watch it divide.
       if (focus && focus.indexOf(ag.tax) >= 0 && ag.tax !== 'akk') {
         // pull only from outside a loose central patch, so they gather without piling up
-        var fdx = g.w / 2 - ag.x, fdy = (z.lo + z.hi) / 2 - ag.y, fr = Math.min(g.w * 0.3, 95 * u), fh = Math.min((z.hi - z.lo) * 0.3, 55 * u);
+        var fdx = g.w / 2 - ag.x, fdy = (Math.max(z.lo, L.fullTop + 34 * u) + z.hi) / 2 - ag.y, fr = Math.min(g.w * 0.3, 95 * u), fh = Math.min((z.hi - z.lo) * 0.3, 55 * u);
         if (Math.abs(fdx) > fr) vx += (fdx - (fdx > 0 ? fr : -fr)) * 1.4;
         if (Math.abs(fdy) > fh) vy += (fdy - (fdy > 0 ? fh : -fh)) * 1.4;
       }
@@ -1058,12 +1149,6 @@
 
 
   /* ---------------- drawing: HUD ---------------- */
-  function heart(x, y, s, col) {
-    ctx.beginPath(); ctx.moveTo(x, y + s * 0.95);
-    ctx.bezierCurveTo(x - s * 1.5, y - s * 0.1, x - s * 0.75, y - s * 1.2, x, y - s * 0.4);
-    ctx.bezierCurveTo(x + s * 0.75, y - s * 1.2, x + s * 1.5, y - s * 0.1, x, y + s * 0.95);
-    ctx.fillStyle = col; ctx.fill();
-  }
   function pill(x, y, w, h, fill, stroke) {
     A.rr(ctx, x, y, w, h, h / 2); ctx.fillStyle = fill; ctx.fill();
     if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1.5; ctx.stroke(); }
@@ -1082,13 +1167,17 @@
     if (st.mode !== 'play' && st.mode !== 'ending') return;
     var track = 'rgba(255,255,255,0.17)';
 
-    // Top left: the two things you manage. Health above, stomach below.
-    var px = w.x + pad, py = w.y + pad, pw = Math.min(w.w * 0.46, 178 * u), ph = 50 * u, h = st.shownH;
+    // Top left: the two things you manage. Gut score above, stomach below.
+    var px = w.x + pad, py = w.y + pad, pw = Math.min(w.w * 0.42, 168 * u), ph = 50 * u, h = st.shownH;
     var sv = st.stomach, isFull = sv >= STOMACH.full, isStuffed = sv > 100, isHungry = sv < STOMACH.hungry, alarm = isStuffed || isHungry;
     panel(px, py, pw, ph, 13 * u, alarm ? 'rgba(255,110,110,' + (calm ? 0.9 : 0.55 + 0.4 * Math.sin(st.clock * 9)) + ')' : null);
     var bx = px + 30 * u, bh = 9 * u, r1 = py + 15.5 * u, r2 = py + 35 * u, hw = pw - 30 * u - 44 * u, sw = pw - 30 * u - 11 * u;
     var beat = calm ? 1 : 1 + 0.09 * Math.sin(st.clock * (5 + (100 - h) * 0.06));
-    heart(px + 16 * u, r1 + 0.6 * u, 6 * u * beat, '#FF6B81');
+    // a small microbe marks the gut score. It is a game score, not a health reading.
+    ctx.save(); ctx.translate(px + 16 * u, r1 + 0.4 * u); ctx.scale(beat, beat);
+    A.rr(ctx, -7 * u, -4.4 * u, 14 * u, 8.8 * u, 4.4 * u); ctx.fillStyle = '#FF8FA3'; ctx.fill();
+    ctx.fillStyle = '#2E1321'; ctx.beginPath(); ctx.arc(-2.4 * u, -0.2 * u, 1.1 * u, 0, TAU); ctx.fill(); ctx.beginPath(); ctx.arc(2.4 * u, -0.2 * u, 1.1 * u, 0, TAU); ctx.fill();
+    ctx.restore();
     A.rr(ctx, bx, r1 - bh / 2, hw, bh, bh / 2); ctx.fillStyle = track; ctx.fill();
     A.rr(ctx, bx, r1 - bh / 2, Math.max(bh, hw * clamp(h / 100, 0, 1)), bh, bh / 2); ctx.fillStyle = healthColor(h); ctx.fill();
     ctx.font = fontD(800, 15.5 * u); ctx.textBaseline = 'middle'; ctx.textAlign = 'right'; ctx.fillStyle = '#FFFFFF';
@@ -1118,7 +1207,7 @@
     var na = clamp((8 - st.t) / 1.5, 0, 1);
     if (na > 0 || isFull || isHungry) {
       ctx.textAlign = 'left'; ctx.font = font(800, 10.5 * u); ctx.lineJoin = 'round'; ctx.lineWidth = 2.6 * u; ctx.strokeStyle = 'rgba(46,19,33,0.85)';
-      if (na > 0) { ctx.globalAlpha = na; ctx.strokeText('Health', bx + 5 * u, r1 + 0.5); ctx.fillStyle = '#FFFFFF'; ctx.fillText('Health', bx + 5 * u, r1 + 0.5); }
+      if (na > 0) { ctx.globalAlpha = na; ctx.strokeText('Gut score', bx + 5 * u, r1 + 0.5); ctx.fillStyle = '#FFFFFF'; ctx.fillText('Gut score', bx + 5 * u, r1 + 0.5); }
       var word = isStuffed ? 'Stuffed' : isFull ? 'Full' : isHungry ? 'Hungry' : 'Stomach';
       ctx.globalAlpha = isFull || isHungry ? 1 : na;
       ctx.strokeText(word, bx + hx0 + 5 * u, r2 + 0.5); ctx.fillStyle = '#FFFFFF'; ctx.fillText(word, bx + hx0 + 5 * u, r2 + 0.5);
@@ -1141,7 +1230,7 @@
     }
 
     // Top right: the week. Seven pips, one per day.
-    var sr = 15 * u, sx = w.x + w.w - pad - sr, dw = 84 * u, dh = 30 * u, dx = sx - sr - 7 * u - dw;
+    var sr = 15 * u, sx = w.x + w.w - pad - sr, dw = 84 * u, dh = 30 * u, dx = sx - sr - 7 * u - 37 * u - dw; // left of the Pause and Sound buttons
     panel(dx, py, dw, dh, 12 * u);
     ctx.font = fontD(800, 12.5 * u); ctx.textAlign = 'center'; ctx.fillStyle = '#FFFFFF';
     ctx.fillText('Day ' + st.day + ' of ' + st.days, dx + dw / 2, py + 10.5 * u);
@@ -1187,14 +1276,18 @@
 
   // Today's goal sits on the path, out of the way of the food.
   // Today's goal sits on the path, out of the way of the food.
+  // Today's goal sits on the path, out of the way of the food. It names the
+  // action, shows the foods that count, and gives the count as numbers.
   function drawGoal() {
     var gl = st.goal, w = L.world, u = L.u, i;
     L.goalRect = null;
     if (!gl || st.mode !== 'play') return;
-    var text = goalText(gl), h = 28 * u, cy = w.y + w.h - (GROUND * L.s) / 2, ic = gl.type === 'feed' && !gl.done ? 21 * u : 0;
-    ctx.font = font(800, 13 * u);
-    var tw = ctx.measureText(text).width, pipW = gl.need * 11 * u, starW = 36 * u;
-    var cwid = starW + ic + tw + 10 * u + pipW + 10 * u;
+    var text = goalText(gl), h = 30 * u, cy = w.y + w.h - (GROUND * L.s) / 2;
+    var icons = gl.type === 'feed' && !gl.done ? PLANTS.filter(function (f) { return f.feeds === gl.group; }) : [];
+    var count = gl.done ? '' : gl.got + '/' + gl.need, ic = 24 * u;
+    ctx.font = font(800, 13 * u); var tw = ctx.measureText(text).width;
+    ctx.font = fontD(800, 14 * u); var cwd = count ? ctx.measureText(count).width + 12 * u : 0;
+    var starW = 36 * u, cwid = starW + tw + (icons.length ? icons.length * (ic + 2 * u) + 5 * u : 0) + cwd + 12 * u;
     var cx = clamp(w.x + w.w / 2 + 26 * u, w.x + cwid / 2 + 6, w.x + w.w - cwid / 2 - 6), x = cx - cwid / 2, y = cy - h / 2;
     var pulse = calm ? 0 : Math.max(0, gl.pulse || 0);
     ctx.save();
@@ -1204,60 +1297,22 @@
     ctx.textBaseline = 'middle'; ctx.textAlign = 'left'; ctx.fillStyle = '#FFD86B'; ctx.font = fontD(800, 13.5 * u);
     ctx.fillText(st.stars, x + 23.5 * u, cy + 1);
     var tx = x + starW;
-    if (ic) {
-      ctx.beginPath(); ctx.arc(tx + ic / 2 - 2 * u, cy, ic / 2 + 1.5 * u, 0, TAU); ctx.fillStyle = '#FFF4F0'; ctx.fill();
-      ctx.drawImage(spr.mic[gl.group][1], tx - 4 * u, cy - ic / 2 - 2 * u, ic + 4 * u, ic + 4 * u); tx += ic + 3 * u;
-    }
     ctx.fillStyle = '#FFFFFF'; ctx.font = font(800, 13 * u); ctx.fillText(text, tx, cy + 0.5);
-    var px = tx + tw + 10 * u;
-    for (i = 0; i < gl.need; i++) {
-      ctx.beginPath(); ctx.arc(px + i * 11 * u + 4 * u, cy, (i < gl.got ? 4.2 : 3.2) * u, 0, TAU);
-      ctx.fillStyle = i < gl.got ? '#5BF0A5' : 'rgba(255,255,255,0.28)'; ctx.fill();
+    tx += tw + 5 * u;
+    for (i = 0; i < icons.length; i++) {
+      ctx.beginPath(); ctx.arc(tx + ic / 2, cy, ic / 2, 0, TAU); ctx.fillStyle = '#FFFDF8'; ctx.fill();
+      ctx.drawImage(spr.food[icons[i].id], tx, cy - ic / 2, ic, ic);
+      tx += ic + 2 * u;
+    }
+    if (count) {
+      ctx.font = fontD(800, 14 * u); ctx.textAlign = 'right'; ctx.fillStyle = gl.got > 0 ? '#5BF0A5' : 'rgba(255,255,255,0.85)';
+      ctx.fillText(count, x + cwid - 11 * u, cy + 1);
     }
     ctx.restore();
-    L.goalRect = { x: x - 6, y: y - 6, w: cwid + 12 + (ic ? 3 * u : 0), h: h + 12 };
+    L.goalRect = { x: x - 6, y: y - 6, w: cwid + 12, h: h + 12 };
   }
 
   // Sound and tutorial switches. Drawn last so they stay bright during a lesson.
-  // Sound and tutorial switches. Drawn last so they stay bright during a lesson.
-  function drawButtons() {
-    var w = L.world, u = L.u, pad = 10 * u, r = 15 * u, mx = w.x + w.w - pad - r, my = w.y + pad + r;
-    L.mute = { x: mx, y: my, r: Math.max(r + 6, 24) };
-    ctx.beginPath(); ctx.arc(mx, my, r, 0, TAU); ctx.fillStyle = 'rgba(46,19,33,0.82)'; ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.18)'; ctx.lineWidth = 1; ctx.stroke();
-    ctx.fillStyle = '#FFFFFF'; ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = 1.7 * u; ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.moveTo(mx - 7 * u, my - 2.6 * u); ctx.lineTo(mx - 3.5 * u, my - 2.6 * u); ctx.lineTo(mx + 0.5 * u, my - 6 * u);
-    ctx.lineTo(mx + 0.5 * u, my + 6 * u); ctx.lineTo(mx - 3.5 * u, my + 2.6 * u); ctx.lineTo(mx - 7 * u, my + 2.6 * u); ctx.closePath(); ctx.fill();
-    if (muted) { ctx.beginPath(); ctx.moveTo(mx + 3 * u, my - 3 * u); ctx.lineTo(mx + 8 * u, my + 3 * u); ctx.moveTo(mx + 8 * u, my - 3 * u); ctx.lineTo(mx + 3 * u, my + 3 * u); ctx.stroke(); }
-    else { ctx.beginPath(); ctx.arc(mx + 1 * u, my, 4.5 * u, -0.9, 0.9); ctx.stroke(); ctx.beginPath(); ctx.arc(mx + 1 * u, my, 7.8 * u, -0.8, 0.8); ctx.stroke(); }
-
-    L.trainBtn = null;
-    if (st.mode !== 'play' || !training) return;
-    // In the tutorial, the real game is always one tap away. The real game itself
-    // shows no switch here, so a stray tap can never restart a run.
-    // After the first day the button steps forward and asks.
-    var ready = st.day >= 2, label = ready ? 'Play the real game' : 'Skip tutorial';
-    ctx.font = font(800, (ready ? 12.5 : 12) * u);
-    var th = (ready ? 26 : 22) * u, tw = ctx.measureText(label).width + 31 * u;
-    var tx = w.x + w.w - pad - tw, ty = w.y + pad + 30 * u + 6 * u;
-    var hp = Math.max(8, (44 - th) / 2);
-    L.trainBtn = { x: tx - 10, y: ty - hp + 4, w: tw + 20, h: th + hp * 2 - 4 };
-    ctx.save();
-    if (ready && !calm) {
-      var pk = 1 + 0.045 * Math.sin(st.clock * 5);
-      ctx.translate(tx + tw, ty + th / 2); ctx.scale(pk, pk); ctx.translate(-(tx + tw), -(ty + th / 2));
-    }
-    if (ready) {
-      A.rr(ctx, tx, ty, tw, th, th / 2); ctx.fillStyle = '#FFD86B'; ctx.fill();
-      ctx.strokeStyle = 'rgba(46,19,33,0.9)'; ctx.lineWidth = 1.6; ctx.stroke();
-    } else panel(tx, ty, tw, th, th / 2);
-    ctx.fillStyle = ready ? '#2E1321' : 'rgba(255,255,255,0.88)'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-    ctx.fillText(label, tx + 11 * u, ty + th / 2 + 0.5);
-    var chx = tx + tw - 12 * u, chy = ty + th / 2;
-    ctx.strokeStyle = ctx.fillStyle; ctx.lineWidth = 1.9 * u; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    ctx.beginPath(); ctx.moveTo(chx - 2.4 * u, chy - 4 * u); ctx.lineTo(chx + 1.8 * u, chy); ctx.lineTo(chx - 2.4 * u, chy + 4 * u); ctx.stroke();
-    ctx.restore();
-  }
 
   /* ---------------- drawing: gut ---------------- */
   function fitFont(text, maxW, weight, px, minPx, disp) {
@@ -1398,7 +1453,7 @@
     ctx.strokeText(mlab, lx, mly); ctx.fillText(mlab, lx, mly);
     if (ox > 0.6) {
       ctx.textAlign = 'left'; ctx.fillStyle = 'rgba(176,28,42,' + (calm ? 1 : 0.7 + 0.3 * Math.sin(st.clock * 6)) + ')';
-      ctx.strokeText('oxygen leaking in', 8 * u, mucTop - 12 * u); ctx.fillText('oxygen leaking in', 8 * u, mucTop - 12 * u);
+      ctx.strokeText('more oxygen here', 8 * u, mucTop - 12 * u); ctx.fillText('more oxygen here', 8 * u, mucTop - 12 * u);
     }
     // the deepest crypt gets its name, inside the opening
     var dv = L.valleys[0], cly = L.surfY(dv.c) + dv.d * 0.42;
@@ -1503,47 +1558,71 @@
   }
 
   function drawGutHeader() {
-    var g = L.gut, u = L.u, sim = st.sim, pad = L.pad, i;
-    var track = 'rgba(74,18,28,0.15)';
-    var hg = ctx.createLinearGradient(0, 0, 0, L.lumTop + 12 * u);
+    var g = L.gut, u = L.u, sim = st.sim, pad = L.pad, i, k = hdrK;
+    var track = 'rgba(74,18,28,0.15)', bottom = hdrBottom();
+    var hg = ctx.createLinearGradient(0, 0, 0, bottom + 12 * u);
     hg.addColorStop(0, 'rgba(255,251,248,0.97)'); hg.addColorStop(0.86, 'rgba(255,251,248,0.93)'); hg.addColorStop(1, 'rgba(255,251,248,0)');
-    ctx.fillStyle = hg; ctx.fillRect(0, 0, g.w, L.lumTop + 12 * u);
+    ctx.fillStyle = hg; ctx.fillRect(0, 0, g.w, bottom + 12 * u);
     ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
     ctx.font = fontD(800, 13 * u); ctx.fillStyle = '#8A2231';
     ctx.fillText('Inside your gut', pad + 7 * u, 13 * u);
     ctx.textAlign = 'right'; ctx.font = font(800, 12 * u);
-    ctx.fillStyle = sim.fed >= 7 ? '#0F7F6C' : sim.fed >= 5 ? '#6A3A44' : '#C63A33';
-    ctx.fillText(sim.fed + ' of ' + TAXA.length + ' groups fed', g.w - pad - 7 * u, 13 * u);
+    ctx.fillStyle = sim.fed >= NGROUPS - 1 ? '#0F7F6C' : sim.fed >= NGROUPS - 3 ? '#6A3A44' : '#C63A33';
+    ctx.fillText(sim.fed + ' of ' + NGROUPS + ' groups have food', g.w - pad - 7 * u, 13 * u);
 
-    var cw = (g.w - pad * 2) / 4, ic = 19 * u;
+    if (k < 0.5) {
+      // During play: only what you can act on. Who is low, and two key signals.
+      ctx.save(); ctx.globalAlpha = clamp(1 - 2 * k, 0, 1);
+      var low = TAXA.filter(function (t) { return t.id !== 'bilophila' && sim.a[t.id] < FED; }), y = 32 * u, x = pad + 7 * u, ic = 19 * u;
+      ctx.textAlign = 'left'; ctx.font = font(800, 12 * u);
+      if (low.length) {
+        ctx.fillStyle = '#B5352E'; ctx.fillText('Low:', x, y); x += ctx.measureText('Low:').width + 5 * u;
+        for (i = 0; i < low.length && i < 5; i++) { ctx.drawImage(spr.mic[low[i].id][1], x, y - ic / 2 - 1 * u, ic, ic); x += ic + 1 * u; }
+      } else { ctx.fillStyle = '#0F7F6C'; ctx.fillText('Every group has food', x, y); }
+      var mini = [['Butyrate', sim.B, '#F2B21F'], ['Mucus', sim.M, '#5FB8CC']], bw2 = 34 * u, rx = g.w - pad - 7 * u;
+      ctx.font = font(800, 11.5 * u);
+      for (i = mini.length - 1; i >= 0; i--) {
+        var v2 = mini[i][1];
+        ctx.fillStyle = track; A.rr(ctx, rx - bw2, y - 3.5 * u, bw2, 7 * u, 3.5 * u); ctx.fill();
+        ctx.fillStyle = v2 < 0.3 ? '#D9453F' : mini[i][2]; A.rr(ctx, rx - bw2, y - 3.5 * u, Math.max(7 * u, bw2 * v2), 7 * u, 3.5 * u); ctx.fill();
+        ctx.textAlign = 'right'; ctx.fillStyle = '#6A3A44'; ctx.fillText(mini[i][0], rx - bw2 - 5 * u, y);
+        rx -= bw2 + 5 * u + ctx.measureText(mini[i][0]).width + 10 * u;
+      }
+      ctx.restore();
+    }
+    if (k <= 0.5) return;
+    k = clamp(2 * k - 1, 0, 1);
+    ctx.save(); ctx.globalAlpha = k;
+
+    // Paused or teaching: every group, its bar, and its "has food" line.
+    var cw = (g.w - pad * 2) / L.cols, ic2 = 19 * u;
     for (i = 0; i < TAXA.length; i++) {
-      var t = TAXA[i], col = i % 4, row = (i / 4) | 0;
-      var x = pad + col * cw, y = L.legY + row * L.rowH, a = sim.a[t.id], q = a < QUIET;
-      ctx.globalAlpha = q ? 0.5 : 1;
-      ctx.drawImage(spr.mic[t.id][1], x - 1 * u, y + (L.rowH - ic) / 2 - 1 * u, ic, ic);
-      var nx = x + ic + 1 * u, nw = cw - ic - 5 * u, bwid = nw - 11 * u;
+      var t = TAXA[i], col = i % L.cols, row = (i / L.cols) | 0;
+      var cxp = pad + col * cw, cyp = L.legY + row * L.rowH, a = sim.a[t.id], q = a < QUIET;
+      ctx.globalAlpha = (q ? 0.5 : 1) * k;
+      ctx.drawImage(spr.mic[t.id][1], cxp - 1 * u, cyp + (L.rowH - ic2) / 2 - 1 * u, ic2, ic2);
+      var nx = cxp + ic2 + 1 * u, nw = cw - ic2 - 5 * u, bwid = nw - 11 * u;
       ctx.textAlign = 'left'; ctx.fillStyle = '#33151C';
-      fitFont(t.short, nw, 800, 12 * u, 10.5);
-      ctx.fillText(t.short, nx, y + 7 * u);
-      ctx.fillStyle = track; A.rr(ctx, nx, y + 14.5 * u, bwid, 4.6 * u, 2.3 * u); ctx.fill();
-      ctx.fillStyle = t.color; A.rr(ctx, nx, y + 14.5 * u, Math.max(4.6 * u, bwid * clamp(a / 1.05, 0, 1)), 4.6 * u, 2.3 * u); ctx.fill();
-      if (t.id !== 'bilophila') { ctx.fillStyle = 'rgba(51,21,28,0.8)'; ctx.fillRect(nx + bwid * FED / 1.05 - 0.75, y + 13 * u, 1.5, 7.6 * u); }
-      ctx.globalAlpha = 1;
+      fitFont(t.short, nw, 800, 12 * u, 11);
+      ctx.fillText(t.short, nx, cyp + 7 * u);
+      ctx.fillStyle = track; A.rr(ctx, nx, cyp + 14.5 * u, bwid, 4.6 * u, 2.3 * u); ctx.fill();
+      ctx.fillStyle = t.color; A.rr(ctx, nx, cyp + 14.5 * u, Math.max(4.6 * u, bwid * clamp(a / 1.05, 0, 1)), 4.6 * u, 2.3 * u); ctx.fill();
+      if (t.id !== 'bilophila') { ctx.fillStyle = 'rgba(51,21,28,0.8)'; ctx.fillRect(nx + bwid * FED / 1.05 - 0.75, cyp + 13 * u, 1.5, 7.6 * u); }
+      ctx.globalAlpha = k;
       if (st.goal && !st.goal.done && st.goal.group === t.id) {
-        A.rr(ctx, x - 3 * u, y - 0.5 * u, cw - 1 * u, L.rowH - 1 * u, 6 * u); ctx.strokeStyle = '#E39A00'; ctx.lineWidth = 2.2; ctx.stroke();
+        A.rr(ctx, cxp - 3 * u, cyp - 0.5 * u, cw - 1 * u, L.rowH - 1 * u, 6 * u); ctx.strokeStyle = '#E39A00'; ctx.lineWidth = 2.2; ctx.stroke();
       }
       if (t.id !== 'bilophila' && a < FED && st.mode !== 'title') {
-        // a hungry group asks for food
-        ctx.beginPath(); ctx.arc(x + 2.5 * u, y + 4.5 * u, 5.4 * u, 0, TAU); ctx.fillStyle = '#FFB02E'; ctx.fill();
-        ctx.fillStyle = '#2A1B3D'; ctx.fillRect(x + 1.7 * u, y + 1.6 * u, 1.7 * u, 4 * u); ctx.fillRect(x + 1.7 * u, y + 6.4 * u, 1.7 * u, 1.7 * u);
+        ctx.beginPath(); ctx.arc(cxp + 2.5 * u, cyp + 4.5 * u, 5.4 * u, 0, TAU); ctx.fillStyle = '#FFB02E'; ctx.fill();
+        ctx.fillStyle = '#2A1B3D'; ctx.fillRect(cxp + 1.7 * u, cyp + 1.6 * u, 1.7 * u, 4 * u); ctx.fillRect(cxp + 1.7 * u, cyp + 6.4 * u, 1.7 * u, 1.7 * u);
       }
       if (st.trend[t.id]) {
-        var up = st.trend[t.id] > 0, ax = x + cw - 9 * u, ay = y + 16.8 * u, d = up ? -1 : 1;
+        var up = st.trend[t.id] > 0, ax = cxp + cw - 9 * u, ay = cyp + 16.8 * u, d = up ? -1 : 1;
         ctx.beginPath(); ctx.moveTo(ax, ay + d * 3.4 * u); ctx.lineTo(ax - 3.4 * u, ay - d * 2.6 * u); ctx.lineTo(ax + 3.4 * u, ay - d * 2.6 * u); ctx.closePath();
         ctx.fillStyle = up ? '#12A36B' : '#D9453F'; ctx.fill();
       }
     }
-    var gs = [['Diversity', sim.div, '#19A796'], ['Butyrate', sim.B, '#F2B21F'], ['Mucus', sim.M, '#5FB8CC']];
+    var gs = [['Groups fed', sim.div, '#19A796'], ['Butyrate', sim.B, '#F2B21F'], ['Mucus', sim.M, '#5FB8CC']];
     var gw = (g.w - pad * 2) / 3;
     for (i = 0; i < 3; i++) {
       var gx = pad + i * gw, gy = L.gaugeY + 8 * u, v = gs[i][1];
@@ -1554,24 +1633,33 @@
       ctx.fillStyle = v < 0.3 ? '#D9453F' : gs[i][2];
       A.rr(ctx, gx + lw, gy - 3.5 * u, Math.max(7 * u, bw * v), 7 * u, 3.5 * u); ctx.fill();
     }
+    ctx.restore();
   }
 
   function drawMsg() {
     if (!st.msg) return;
-    var g = L.gut, u = L.u, m = st.msg;
+    var g = L.gut, u = L.u, m = st.msg, ic = m.food ? 24 * u : 0;
     var hold = m.prio > 1 ? 3.0 : 2.8, al = clamp(m.age / 0.18, 0, 1) * clamp((hold - m.age) / 0.25, 0.0, 1);
     if (m.prio === 1 && st.msgs.length) al = clamp(m.age / 0.18, 0, 1) * clamp((1.5 - m.age) / 0.2, 0, 1);
     ctx.font = font(700, 14 * u);
-    var lines = wrap(m.text, g.w - 60 * u), lh = 18.5 * u, bw = 0;
+    var lines = wrap(m.text, g.w - 58 * u - ic), lh = 18.5 * u, bw = 0;
     lines.forEach(function (l) { bw = Math.max(bw, ctx.measureText(l).width); });
-    bw += 34 * u;
-    var bh = lines.length * lh + 12 * u, x = (g.w - bw) / 2, y = L.lumTop + 6 * u + (1 - easeOutBack(m.age / 0.25)) * -8;
+    bw += 34 * u + (ic ? ic - 6 * u : 0);
+    var bh = Math.max(lines.length * lh + 12 * u, ic + 8 * u), x = (g.w - bw) / 2;
+    var y = hdrBottom() + 6 * u + (calm ? 0 : (1 - easeOutBack(m.age / 0.25)) * -8);
     ctx.save(); ctx.globalAlpha = al;
-    A.rr(ctx, x, y, bw, bh, Math.min(bh / 2, 15 * u)); ctx.fillStyle = 'rgba(20,12,36,0.88)'; ctx.fill();
+    A.rr(ctx, x, y, bw, bh, Math.min(bh / 2, 15 * u)); ctx.fillStyle = 'rgba(20,12,36,0.9)'; ctx.fill();
     ctx.strokeStyle = m.color; ctx.lineWidth = 1.5; ctx.stroke();
-    ctx.fillStyle = m.color; ctx.beginPath(); ctx.arc(x + 13 * u, y + bh / 2, 4 * u, 0, TAU); ctx.fill();
+    var tx = x + 23 * u;
+    if (m.food) {
+      // the food this note is about, so it cannot be read against a different one
+      ctx.fillStyle = '#FFFDF8'; ctx.beginPath(); ctx.arc(x + 6 * u + ic / 2, y + bh / 2, ic / 2, 0, TAU); ctx.fill();
+      ctx.drawImage(spr.food[m.food], x + 6 * u, y + bh / 2 - ic / 2, ic, ic);
+      tx = x + 12 * u + ic;
+    } else { ctx.fillStyle = m.color; ctx.beginPath(); ctx.arc(x + 13 * u, y + bh / 2, 4 * u, 0, TAU); ctx.fill(); }
     ctx.fillStyle = '#FFFFFF'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-    lines.forEach(function (l, i) { ctx.fillText(l, x + 23 * u, y + 6 * u + lh * (i + 0.5) + 0.5); });
+    var ty = y + (bh - lines.length * lh) / 2;
+    lines.forEach(function (l, i) { ctx.fillText(l, tx, ty + lh * (i + 0.5) + 0.5); });
     ctx.restore();
   }
 
@@ -1587,13 +1675,13 @@
 
   function drawCard(les, step) {
     var u = L.u, g = L.gut, w = L.world, inGut = step.card === 'gut';
-    var reg = inGut ? { x: g.x, y: g.y + L.lumTop, w: g.w, h: L.epiTop - L.lumTop }
+    var reg = inGut ? { x: g.x, y: g.y + L.fullTop, w: g.w, h: L.epiTop - L.fullTop }
                     : { x: w.x, y: w.y + 76 * u, w: w.w, h: w.h - 76 * u };
     var cw = Math.min(reg.w - 20 * u, 350 * u), pad = 14 * u, tw = cw - pad * 2;
-    var lh = 19.5 * u, headH = step.icon ? 44 * u : 24 * u;
+    var lh = 19.5 * u, headH = step.icon ? 44 * u : 24 * u, evH = step.ev ? 23 * u : 0;
     ctx.font = font(600, 14 * u);
     var lines = wrap(step.text, tw);
-    var chH = pad + headH + 8 * u + lines.length * lh + 8 * u + 20 * u + pad * 0.6;
+    var chH = pad + headH + 8 * u + lines.length * lh + evH + 8 * u + 20 * u + pad * 0.6;
     var x = reg.x + (reg.w - cw) / 2, y = inGut ? reg.y + Math.max(8 * u, (reg.h - chH) / 2 - 10 * u) : reg.y;
     // On short screens a full-width card would cover the runner. Sit beside her instead.
     if (!inGut && step.hole === 'gut' && L.lens && !L.land) {
@@ -1601,7 +1689,7 @@
       if (y + chH > L.lens.y - 38 * L.s && sideW > 170 * u) {
         cw = sideW; tw = cw - pad * 2; x = sideX;
         lines = wrap(step.text, tw);
-        chH = pad + headH + 8 * u + lines.length * lh + 8 * u + 20 * u + pad * 0.6;
+        chH = pad + headH + 8 * u + lines.length * lh + evH + 8 * u + 20 * u + pad * 0.6;
       }
     }
     var pop = calm ? 1 : easeOutBack(les.t / 0.3);
@@ -1628,11 +1716,22 @@
     ctx.font = font(600, 14 * u); ctx.fillStyle = '#2A1B3D';
     var by = pad + headH + 8 * u;
     lines.forEach(function (l, i) { ctx.fillText(l, pad, by + lh * (i + 0.5)); });
-    var ready = les.t >= step.min, cy = by + lines.length * lh + 8 * u + 10 * u, i;
+    if (step.ev) {
+      // the kind of evidence behind this card, right under the claim
+      var evt = EVID[step.ev], rule = step.ev === 'rule' || step.ev === 'food', evy = by + lines.length * lh + 4 * u;
+      ctx.font = font(800, 11 * u);
+      var evw = ctx.measureText(evt).width + 16 * u;
+      A.rr(ctx, pad, evy, evw, 18 * u, 9 * u);
+      ctx.fillStyle = rule ? '#EDE7F2' : step.ev === 'human' ? '#DDF3E6' : step.ev === 'mouse' ? '#FDE6D2' : '#E3EEFB'; ctx.fill();
+      ctx.fillStyle = rule ? '#4A3A5E' : step.ev === 'human' ? '#12643F' : step.ev === 'mouse' ? '#8A4500' : '#1E4E8C';
+      ctx.fillText(evt, pad + 8 * u, evy + 9.5 * u);
+    }
+    var ready = les.t >= step.min, cy = by + lines.length * lh + evH + 8 * u + 10 * u, i;
     ctx.font = font(800, 13 * u); ctx.textAlign = 'right';
     ctx.fillStyle = 'rgba(22,128,107,' + (ready ? 0.72 + 0.28 * Math.sin(st.clock * 6) : 0.25) + ')';
-    ctx.fillText(step.auto ? 'Tap to skip' : (step.cta || 'Tap to continue') + '  ›', cw - pad, cy);
-    if (step.auto) {
+    var auto = step.auto && !les.hold;
+    ctx.fillText(auto ? 'Tap to skip' : (step.cta || 'Tap to continue') + '  ›', cw - pad, cy);
+    if (auto) {
       ctx.fillStyle = 'rgba(42,27,61,0.12)'; A.rr(ctx, pad, cy - 2 * u, cw * 0.42, 4 * u, 2 * u); ctx.fill();
       ctx.fillStyle = '#19A796'; A.rr(ctx, pad, cy - 2 * u, Math.max(4 * u, cw * 0.42 * clamp(les.t / step.auto, 0, 1)), 4 * u, 2 * u); ctx.fill();
     }
@@ -1677,7 +1776,7 @@
     // The food drops from the runner into the gut.
     if (les.food && !les.arrived) {
       var k = clamp(t / 0.55, 0, 1), e = k * k;
-      var ex = g.x + g.w / 2, ey = g.y + L.lumTop + 10 * u;
+      var ex = g.x + g.w / 2, ey = g.y + L.fullTop + 10 * u;
       var fx = le.x + (ex - le.x) * e, fy = le.y + (ey - le.y) * e, fs = (58 - 22 * k) * u;
       ctx.drawImage(spr.food[les.food.id], fx - fs / 2, fy - fs / 2, fs, fs);
     }
@@ -1685,7 +1784,7 @@
     // Point at the microbes this is about.
     ctx.save(); ctx.translate(g.x, g.y);
     if (step.taxa && step.taxa.length && (!les.food || les.arrived)) {
-      var cw = (g.w - L.pad * 2) / 4;
+      var cw = (g.w - L.pad * 2) / L.cols;
       step.taxa.forEach(function (id) {
         var T = S.TAXON_BY_ID[id], n = 0, first = null, firstD = 0, idx = TAXA.indexOf(T);
         for (i = 0; i < st.agents.length; i++) {
@@ -1697,14 +1796,14 @@
           ctx.beginPath(); ctx.arc(ag.x, ag.y, (16 + 2 * Math.sin(st.clock * 6 + ag.ph)) * u, 0, TAU);
           ctx.strokeStyle = T.color; ctx.lineWidth = 2 * u; ctx.stroke();
         }
-        A.rr(ctx, L.pad + (idx % 4) * cw - 3 * u, L.legY + ((idx / 4) | 0) * L.rowH - 1 * u, cw, L.rowH, 6 * u);
+        A.rr(ctx, L.pad + (idx % L.cols) * cw - 3 * u, L.legY + ((idx / L.cols) | 0) * L.rowH - 1 * u, cw, L.rowH, 6 * u);
         ctx.strokeStyle = T.color; ctx.lineWidth = 2.5; ctx.stroke();
         if (first) {
           var n0 = les.n0 && les.n0[id];
           var label = n0 != null && n !== n0 ? T.name + '  ' + n0 + ' → ' + n : T.name + '  ×' + n;
           ctx.font = font(800, 12 * u);
           var lw = ctx.measureText(label).width + 16 * u;
-          var lx = clamp(first.x, lw / 2 + 4, g.w - lw / 2 - 4), ly = Math.max(L.lumTop + 14 * u, first.y - 28 * u);
+          var lx = clamp(first.x, lw / 2 + 4, g.w - lw / 2 - 4), ly = Math.max(L.fullTop + 14 * u, first.y - 28 * u);
           pill(lx - lw / 2, ly - 10 * u, lw, 20 * u, 'rgba(20,12,36,0.92)', T.color);
           ctx.fillStyle = '#FFFFFF'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
           ctx.fillText(label, lx, ly + 0.5);
@@ -1742,16 +1841,20 @@
   function draw() {
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
     ctx.fillStyle = '#120B1F'; ctx.fillRect(0, 0, W, H);
+    var now = performance.now(), tgt = showDetail() ? 1 : 0, ddt = Math.min(0.05, (now - hdrT) / 1000); hdrT = now;
+    hdrK = calm ? tgt : hdrK + (tgt - hdrK) * Math.min(1, ddt * 14);
+    if (Math.abs(tgt - hdrK) < 0.01) hdrK = tgt;
     drawWorld();
     drawGut();
     drawHud();
     drawLesson();
-    drawButtons();
   }
 
   /* ---------------- screens ---------------- */
   function start() {
     audioOn();
+    setPaused(false);
+    dropFocus();
     reset('play');
     $('title').classList.remove('show'); $('end').classList.remove('show'); $('sci').classList.remove('show');
     st.goal = newGoal(1);
@@ -1759,45 +1862,65 @@
     else { st.banner = { text: 'Day 1', t: 0 }; sfx.day(); }
   }
 
+  // Names for outcomes of the simulation. They are not diagnoses.
   function verdict(sim) {
     var H = sim.H;
-    if (H >= 85) return ['Rainforest gut', 'Diverse, well fed, and making plenty of butyrate.'];
-    if (H >= 68) return ['Well-tended garden', 'Most of your microbes had what they needed.'];
-    if (st.fullN >= 8) return ['Overstuffed', 'You often ate past full. That left no room for what your microbes needed.'];
-    if (st.hungryT > 9) return ['Running on empty', 'You skipped too much. You and your microbes both went hungry.'];
-    if (H >= 45) return ['Patchy lawn', 'Some groups were fed. Others went hungry.'];
-    if (sim.a.bilophila > 0.6) return ['Bile bloom', 'Lots of fat, little fiber. One group took over.'];
-    if (sim.M < 0.5) return ['Hungry gut', 'Your microbes ran out of fiber and started on your mucus barrier.'];
-    return ['Patchy lawn', 'Too many groups went hungry.'];
-  }
-  function tip(sim, plantsTried, nPlant, nJunk) {
-    if (training) return 'That was practice. The real game runs 7 days at full speed, with a goal every day.';
-    if (st.hungryT > 9) return 'You ran on empty for a while. Skipping every food starves you and your microbes.';
-    if (sim.H >= 75 && plantsTried >= 6) return 'You fed many microbes many kinds of fiber. Variety is what builds a diverse gut.';
-    if (st.fullN >= 6) return 'You were often too full. Junk takes the most room and feeds the fewest microbes.';
-    if (nJunk > nPlant) return 'Burgers are not poison. Missing fiber is the real problem. With no fiber, microbes eat the mucus that protects your gut lining.';
-    if (nPlant + nJunk < 8) return 'An empty gut is a hungry gut. Microbes need a steady supply of fiber to keep making butyrate.';
-    var worst = null;
-    TAXA.forEach(function (t) {
-      if (t.id === 'bilophila' || t.id === 'lacto') return;
-      if (!worst || sim.a[t.id] < sim.a[worst.id]) worst = t;
-    });
-    if (worst && sim.a[worst.id] < 0.3) return worst.name + ' stayed low. Next time, try ' + worst.needs + '.';
-    return 'Different fibers feed different microbes. Mix them up, and keep them coming.';
+    if (H >= 85) return ['Rainforest gut', 'In this simulation your community was well supported and made plenty of butyrate.'];
+    if (H >= 68) return ['Well-tended garden', 'In this simulation most groups had what they needed.'];
+    if (st.fullN >= 8) return ['Overstuffed', 'You often ate past full. In this game that costs score and leaves no room for useful foods.'];
+    if (st.hungryT > 9) return ['Running on empty', 'You skipped a lot. In this game an empty stomach meter costs score.'];
+    if (H >= 45) return ['Patchy lawn', 'In this simulation some groups were supported and others ran low.'];
+    if (sim.a.bilophila > 0.6) return ['Bile bloom', 'In this simulation, saturated fat and little fiber let Bilophila increase.'];
+    if (sim.M < 0.5) return ['Thin barrier', 'In this simulation, low fiber let microbes use more of the mucus barrier.'];
+    return ['Patchy lawn', 'In this simulation too many groups ran low on food.'];
   }
 
+  // What the score was made of, averaged over the run, in score points.
+  function breakdown() {
+    var ac = st.acc, n = Math.max(1, ac.n), div = ac.div / n, B = ac.B / n, M = ac.M / n, I = ac.I / n, hu = ac.hunger / n, sf = ac.stuffed / n;
+    function desc(x, y) { return y[1] - x[1]; }
+    var plus = [['Groups with food', 38 * div], ['Butyrate', 26 * B], ['Mucus barrier', 30 * M]].sort(desc);
+    var minus = [['Groups low on food', 38 * (1 - div), 'unfed'], ['Low butyrate', 26 * (1 - B), 'butyrate'], ['Thin mucus', 30 * (1 - M), 'mucus'],
+      ['Inflammation', 36 * I, 'inflam'], ['Too full (game rule)', 45 * sf, 'full'], ['Too empty (game rule)', 28 * hu, 'empty']].sort(desc);
+    return { plus: plus.slice(0, 2), minus: minus.filter(function (m) { return m[1] >= 1.5; }).slice(0, 2) };
+  }
+  // One thing to try next time, aimed at the biggest loss.
+  function tip(sim, bd) {
+    if (training) return 'That was practice. The real game runs 7 days at full speed, with a goal every day.';
+    var top = bd.minus[0] ? bd.minus[0][2] : '';
+    if (top === 'full') return 'Next run: skip more. In this game some foods use more stomach room and provide less fermentable fiber. Real foods and portions vary.';
+    if (top === 'empty') return 'Next run: eat a little more often. Start with the foods that carry a gold ring.';
+    if (top === 'unfed') {
+      var worst = null;
+      TAXA.forEach(function (t) { if (t.id !== 'bilophila' && (!worst || sim.a[t.id] < sim.a[worst.id])) worst = t; });
+      return 'Next run: ' + worst.name + ' ran lowest in this model. Try ' + worst.needs + '.';
+    }
+    if (top === 'butyrate') return 'Next run: try oats, apple and beans. In this model they support the butyrate producers.';
+    if (top === 'mucus' || top === 'inflam') return 'Next run: keep some fiber coming every day, so microbes have something other than mucus to use.';
+    return 'Next run: different fibers support different microbes. Try a food you skipped this time.';
+  }
+
+  // The score over the run, with a scale, day labels and a one-line summary in words.
   function sparkline(hist) {
-    var w = 300, h = 76, n = hist.length, i, d = '', a;
+    var w = 300, top = 8, bot = 70, x0 = 24, x1 = w - 4, n = hist.length, i, d = '', lo = 101, loI = 0;
     if (n < 2) return '';
     for (i = 0; i < n; i++) {
-      var x = 4 + (w - 8) * i / (n - 1), y = 6 + (h - 12) * (1 - hist[i] / 100);
+      var x = x0 + (x1 - x0) * i / (n - 1), y = top + (bot - top) * (1 - hist[i] / 100);
       d += (i ? 'L' : 'M') + x.toFixed(1) + ' ' + y.toFixed(1);
+      if (hist[i] < lo) { lo = hist[i]; loI = i; }
     }
-    a = d + 'L' + (w - 4) + ' ' + (h - 4) + 'L4 ' + (h - 4) + 'Z';
-    var ticks = '';
-    for (i = 1; i < st.days; i++) { var tx = 4 + (w - 8) * i / st.days; ticks += '<line x1="' + tx + '" y1="4" x2="' + tx + '" y2="' + (h - 4) + '" stroke="#2A1B3D" stroke-opacity="0.12"/>'; }
-    return '<svg viewBox="0 0 ' + w + ' ' + h + '" class="spark" role="img" aria-label="Health over 7 days">' + ticks +
-      '<path d="' + a + '" fill="#3DDC97" fill-opacity="0.18"/><path d="' + d + '" fill="none" stroke="#1FA971" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    var area = d + 'L' + x1 + ' ' + bot + 'L' + x0 + ' ' + bot + 'Z', marks = '', days = st.days;
+    for (i = 0; i < days; i++) {
+      var dx = x0 + (x1 - x0) * i / days;
+      if (i) marks += '<line x1="' + dx + '" y1="' + top + '" x2="' + dx + '" y2="' + bot + '" stroke="#2A1B3D" stroke-opacity="0.12"/>';
+      marks += '<text x="' + (dx + (x1 - x0) / days / 2) + '" y="84" text-anchor="middle">Day ' + (i + 1) + '</text>';
+    }
+    marks += '<text x="19" y="' + (top + 4) + '" text-anchor="end">100</text><text x="19" y="' + (bot + 1) + '" text-anchor="end">0</text>';
+    var sum = 'Gut score went from ' + Math.round(hist[0]) + ' to ' + Math.round(hist[n - 1]) + '. Lowest was ' + Math.round(lo) +
+      ', on day ' + Math.min(days, Math.floor(loI / n * days) + 1) + '.';
+    return '<figure class="chart"><svg viewBox="0 0 ' + w + ' 90" role="img" aria-label="' + sum + '">' + marks +
+      '<path d="' + area + '" fill="#3DDC97" fill-opacity="0.18"/><path d="' + d + '" fill="none" stroke="#1FA971" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
+      '<figcaption>' + sum + '</figcaption></figure>';
   }
 
   function starRow() {
@@ -1808,32 +1931,40 @@
 
   function showEnd() {
     st.mode = 'end';
-    var sim = st.sim, H = Math.round(sim.H), v = verdict(sim), nPlant = 0, nJunk = 0, tried = 0, eatenHtml = '', k;
+    setPaused(false);
+    var sim = st.sim, H = Math.round(sim.H), v = verdict(sim), bd = breakdown(), eatenHtml = '';
     FOODS.forEach(function (f) {
       var c = st.eaten[f.id] || 0;
       if (!c) return;
-      if (f.kind === 'junk') nJunk += c; else { nPlant += c; tried++; }
       eatenHtml += '<span class="ate' + (f.kind === 'junk' ? ' junk' : '') + '"><img alt="' + f.name + '" src="' + iconURL('food', f.id) + '"><b>' + c + '</b></span>';
     });
-    var gauges = [['Diversity', sim.div, '#22B89A'], ['Butyrate', sim.B, '#E9A800'], ['Mucus barrier', sim.M, '#3BB8C9']]
+    function pct(x) { return Math.round(clamp(x, 0, 1) * 100); }
+    var gauges = [['Groups with food', sim.div, '#22B89A'], ['Butyrate', sim.B, '#E9A800'], ['Mucus barrier', sim.M, '#3BB8C9']]
       .map(function (g) {
-        return '<div class="gauge"><span>' + g[0] + '</span><i><em style="width:' + Math.round(g[1] * 100) + '%;background:' + g[2] + '"></em></i></div>';
+        return '<div class="gauge" role="img" aria-label="' + g[0] + ': ' + pct(g[1]) + ' percent"><span>' + g[0] + '</span><i><em style="width:' + pct(g[1]) + '%;background:' + g[2] + '"></em></i></div>';
       }).join('');
     var taxa = TAXA.map(function (t) {
-      var a = sim.a[t.id], q = a < FED && t.id !== 'bilophila';
-      return '<div class="tax' + (q ? ' quiet' : '') + '"><img alt="" src="' + iconURL('mic', t.id) + '"><div><span>' + t.name + '</span><i><em style="width:' +
-        Math.round(clamp(a / 1.05, 0.03, 1) * 100) + '%;background:' + t.color + '"></em></i></div></div>';
+      var a = sim.a[t.id], q = a < FED && t.id !== 'bilophila', level = pct(a / 1.05);
+      return '<div class="tax' + (q ? ' quiet' : '') + '" role="img" aria-label="' + t.name + ': ' + level + ' percent' + (t.id === 'bilophila' ? '' : q ? ', low on food' : ', has food') + '"><img alt="" src="' + iconURL('mic', t.id) + '"><div><span>' + t.name + '</span><i><em style="width:' +
+        Math.max(3, level) + '%;background:' + t.color + '"></em></i></div></div>';
     }).join('');
+    function rows(list, sign) {
+      return list.map(function (r) { return '<li><span>' + r[0] + '</span><b>' + sign + Math.round(r[1]) + '</b></li>'; }).join('');
+    }
+    var why = '<div class="why"><div><h3>What helped</h3><ul>' + rows(bd.plus, '+') + '</ul></div>' +
+      '<div><h3>What lowered your score</h3><ul class="minus">' + (bd.minus.length ? rows(bd.minus, '−') : '<li><span>Nothing much</span><b></b></li>') + '</ul></div></div>' +
+      '<p class="whynote">Average effect on your gut score over the run, in points.</p>';
     $('endCard').innerHTML =
       '<div class="kicker">' + (training ? 'Tutorial done' : 'After 7 days') + '</div>' +
-      '<div class="score"><div class="ring" style="--p:' + H + ';--c:' + healthColor(H) + '"><b>' + H + '</b><small>health</small></div>' +
+      '<div class="score"><div class="ring" style="--p:' + H + ';--c:' + healthColor(H) + '"><b>' + H + '</b><small>gut score</small></div>' +
       '<div><h2>' + v[0] + '</h2><p>' + v[1] + '</p></div></div>' +
+      '<p class="simnote">A score from a simulation. Not a health reading.</p>' +
       '<div class="stars" aria-label="' + st.stars + ' of ' + st.goalsN + ' daily goals">' + starRow() + '<span>' + st.stars + ' of ' + st.goalsN + ' daily goals</span></div>' +
-      sparkline(st.hist) +
+      sparkline(st.hist) + why +
       '<div class="gauges">' + gauges + '</div>' +
-      '<div class="dark"><div class="lab">Your microbes · ' + sim.fed + ' of ' + TAXA.length + ' groups fed</div><div class="taxa">' + taxa + '</div></div>' +
+      '<div class="dark"><div class="lab">Your microbes at the end · ' + sim.fed + ' of ' + NGROUPS + ' groups have food</div><div class="taxa">' + taxa + '</div></div>' +
       (eatenHtml ? '<div class="lab2">What you ate</div><div class="ateRow">' + eatenHtml + '</div>' : '') +
-      '<p class="tip">' + tip(sim, tried, nPlant, nJunk) + '</p>' +
+      '<p class="tip">' + tip(sim, bd) + '</p>' +
       (training
         ? '<button class="btn" id="fastBtn">Play the real game</button><button class="link" id="againBtn">Replay the tutorial</button>'
         : '<button class="btn" id="againBtn">Play again</button><button class="link" id="trainBtn">Play with the tutorial</button>') +
@@ -1845,18 +1976,37 @@
     if ($('fastBtn')) $('fastBtn').onclick = function () { setTraining(false); start(); };
     if ($('trainBtn')) $('trainBtn').onclick = function () { setTraining(true); start(); };
     $('sciBtn2').onclick = openSci;
+    announce((training ? 'Tutorial done. ' : 'Seven days done. ') + 'Gut score ' + H + ' out of 100. ' + v[0] + '. ' + v[1] + ' ' + tip(sim, bd));
+    ($('fastBtn') || $('againBtn')).focus();
   }
 
+  // The science page is a real dialog: focus moves in, stays in, and returns.
+  var sciFrom = null;
+  function evChip(kind) { return '<span class="ev ev-' + kind + '">' + EVID[kind] + '</span>'; }
+  function refLink(key) { return key && REFS[key] ? ' <a href="' + REFS[key].url + '" target="_blank" rel="noopener">' + REFS[key].label + '</a>' : ''; }
   function openSci() {
     if (!$('sciTaxa').innerHTML) {
       $('sciTaxa').innerHTML = TAXA.map(function (t) {
-        return '<div class="row"><img alt="" src="' + iconURL('mic', t.id) + '"><div><b>' + t.name + '</b><br>' + t.role + '</div></div>';
+        // only the organism's name is set in italics
+        var cut = t.species.search(/ \(| and /), nm = cut < 0 ? t.species : t.species.slice(0, cut), rest = cut < 0 ? '' : t.species.slice(cut);
+        return '<div class="row"><img alt="" src="' + iconURL('mic', t.id) + '"><div><b><i>' + nm + '</i>' + rest + '</b>' +
+          (t.short !== t.name ? ' <span class="nick">“' + t.short + '”</span>' : '') + '<br>' + t.role + '<br>' + evChip(t.ev) + refLink(t.src) + refLink(t.src2) + '</div></div>';
       }).join('');
       $('sciFoods').innerHTML = FOODS.map(function (f) {
-        return '<div class="row"><img class="light" alt="" src="' + iconURL('food', f.id) + '"><div><b>' + f.name + '</b> · ' + f.key + '<br>' + f.fact + '</div></div>';
+        return '<div class="row"><img class="light" alt="" src="' + iconURL('food', f.id) + '"><div><b>' + f.name + '</b> · ' + f.key + '<br>' + f.fact + '<br>' + evChip(f.ev) + refLink(f.src) + '</div></div>';
       }).join('');
     }
+    sciFrom = document.activeElement;
+    ['title', 'end', 'game', 'pause', 'muteBtn', 'pauseBtn', 'skipBtn'].forEach(function (id) { $(id).setAttribute('inert', ''); });
     $('sci').classList.add('show'); $('sci').scrollTop = 0;
+    $('sciClose').focus();
+  }
+  function closeSci() {
+    if (!$('sci').classList.contains('show')) return;
+    $('sci').classList.remove('show');
+    ['title', 'end', 'game', 'pause', 'muteBtn', 'pauseBtn', 'skipBtn'].forEach(function (id) { $(id).removeAttribute('inert'); });
+    if (sciFrom && sciFrom.focus) sciFrom.focus();
+    sciFrom = null;
   }
 
   /* ---------------- input ---------------- */
@@ -1864,44 +2014,79 @@
   cv.addEventListener('pointerdown', function (e) {
     e.preventDefault();
     audioOn();
-    var m = L.mute, b = L.trainBtn;
-    if (m && Math.abs(e.clientX - m.x) < m.r && Math.abs(e.clientY - m.y) < m.r) {
-      muted = !muted;
-      try { localStorage.setItem('gf_mute', muted ? '1' : '0'); } catch (err) {}
-      return;
-    }
-    if (b && e.clientX >= b.x && e.clientX <= b.x + b.w && e.clientY >= b.y && e.clientY <= b.y + b.h) {
-      skipTutorial();
-      return;
-    }
+    if (userPaused) return;
     tap();
   });
   window.addEventListener('keydown', function (e) {
+    var sciOpen = $('sci').classList.contains('show'), el = document.activeElement;
+    if (sciOpen) {
+      if (e.key === 'Escape') { e.preventDefault(); closeSci(); return; }
+      if (e.key === 'Tab') {
+        // keep focus inside the dialog
+        var items = $('sci').querySelectorAll('button, a[href]'), first = items[0], lastEl = items[items.length - 1];
+        if (e.shiftKey && el === first) { e.preventDefault(); lastEl.focus(); }
+        else if (!e.shiftKey && el === lastEl) { e.preventDefault(); first.focus(); }
+      }
+      return;
+    }
+    var playing = st.mode === 'play' || st.mode === 'ending';
+    if ((e.key === 'Escape' || e.code === 'KeyP') && st.mode === 'play') { e.preventDefault(); setPaused(!userPaused); return; }
+    if (e.code === 'KeyM') { toggleMute(); return; }
     if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') {
-      if (st.mode === 'play' || st.mode === 'ending') { e.preventDefault(); if (!e.repeat) tap(); }
+      // a focused button keeps its own Space and Enter
+      if (el && (el.tagName === 'BUTTON' || el.tagName === 'A' || el.tagName === 'INPUT')) return;
+      if (playing) { e.preventDefault(); if (!e.repeat && !userPaused) tap(); }
     }
   });
   document.addEventListener('touchmove', function (e) { if (e.target === cv) e.preventDefault(); }, { passive: false });
-  document.addEventListener('visibilitychange', function () { paused = document.hidden; last = 0; });
+  document.addEventListener('visibilitychange', function () {
+    paused = document.hidden; last = 0;
+    if (document.hidden && st.mode === 'play' && autoPause) setPaused(true); // come back to a paused game, not a lost one
+  });
   window.addEventListener('resize', layout);
   window.addEventListener('orientationchange', function () { setTimeout(layout, 250); });
 
+  // After a mouse or touch press, hand focus back so Space goes on jumping.
+  function hudPress(id, fn) {
+    $(id).addEventListener('click', function (e) { audioOn(); fn(); if (e.detail > 0) this.blur(); });
+  }
+  hudPress('muteBtn', toggleMute);
+  hudPress('pauseBtn', function () { setPaused(!userPaused); });
+  hudPress('skipBtn', skipTutorial);
+  $('resumeBtn').onclick = function () { setPaused(false); };
+  $('pauseSci').onclick = openSci;
+  $('pauseQuit').onclick = function () {
+    setPaused(false); reset('title');
+    $('end').classList.remove('show'); $('title').classList.add('show'); $('startBtn').focus();
+  };
   $('startBtn').onclick = start;
   $('trainChk').onchange = function () { setTraining(this.checked); };
   $('sciBtn1').onclick = openSci;
-  $('sciClose').onclick = function () { $('sci').classList.remove('show'); };
+  $('sciClose').onclick = closeSci;
+  $('sci').addEventListener('click', function (e) { if (e.target === this) closeSci(); });
 
   /* ---------------- loop ---------------- */
   var last = 0;
   function frame(ts) {
     var dt = last ? Math.min(0.05, (ts - last) / 1000) : 0;
     last = ts;
-    if (!paused && dt > 0) update(dt);
+    if (!paused && !userPaused && dt > 0) update(dt);
     draw();
+    // keep the real buttons and the spoken status in step with the game
+    var key = st.mode + (training ? 't' : 'r') + (st.day >= 2 ? 2 : 1) + (userPaused ? 'p' : '') + (muted ? 'm' : '');
+    if (key !== uiKey) { uiKey = key; syncUi(); statusT = -1e9; } // a new screen refreshes the spoken status at once
+    if (ts - statusT > 2000) {
+      statusT = ts;
+      var stx = statusText();
+      $('status').textContent = stx;
+      cv.setAttribute('aria-label', 'Game area. ' + stx + ' Tap or press Space to jump. Press P to pause.');
+    }
     requestAnimationFrame(frame);
   }
   layout();
   reset('title');
+  // Layout measures text. Measure again once the real fonts are in.
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { layout(); });
   setTraining(training);
   ['bifido', 'akk', 'roseburia', 'bacteroides'].forEach(function (id, i) { $('m' + (i + 1)).src = iconURL('mic', id, 1); });
   requestAnimationFrame(frame);
@@ -1909,6 +2094,7 @@
   window.GutGame = {
     state: function () { return st; }, start: start, jump: jump, tap: tap, layout: function () { return L; },
     setTraining: setTraining, training: function () { return training; }, FAST: FAST, STOMACH: STOMACH, GOALS: GOALS,
+    setPaused: setPaused, paused: function () { return userPaused; }, draw: draw, announce: announce, setAutoPause: function (v) { autoPause = !!v; }, settle: function () { hdrK = showDetail() ? 1 : 0; draw(); }, openSci: openSci, closeSci: closeSci, breakdown: breakdown,
     step: function (sec) { for (var t = 0; t < sec; t += 1 / 30) update(1 / 30); },
     feed: function (id) { arrive(S.FOOD_BY_ID[id]); st.eaten[id] = (st.eaten[id] || 0) + 1; }
   };

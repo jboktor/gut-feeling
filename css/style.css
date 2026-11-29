@@ -187,3 +187,77 @@ a.caltech:focus-visible { outline: 3px solid #C24400; outline-offset: 3px; borde
 .credit.caltech { margin-top: 8px; font-size: 13px; opacity: 1; text-align: center; }
 h3.caltech { font-size: 15px; font-weight: 700; color: #333333; }
 p > a.caltech { display: inline; color: #C24400; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+
+/* ---- review pass: real buttons, pause, evidence labels, results that explain themselves ---- */
+[hidden] { display: none !important; }
+.sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+
+/* Pause and Sound sit over the canvas. The ring around each widens the touch target. */
+.hud {
+  position: absolute; z-index: 3; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%;
+  background: rgba(46, 19, 33, 0.82); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+  color: #fff; cursor: pointer; touch-action: manipulation;
+}
+.hud::after { content: ""; position: absolute; inset: -7px -3px; }
+.hud svg { width: 58%; height: 58%; fill: currentColor; }
+.hud .i-wave, .hud .i-off { fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; }
+.hud .i-play, .hud .i-off { display: none; }
+.hud.on .i-pause, .hud.off .i-wave { display: none; }
+.hud.on .i-play, .hud.off .i-off { display: inline; }
+.hud.off { color: rgba(255, 255, 255, 0.6); }
+.hudpill {
+  position: absolute; z-index: 3; min-height: 30px; padding: 0 13px; border: 0; border-radius: 999px;
+  background: rgba(46, 19, 33, 0.82); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+  color: #fff; font: 800 12.5px var(--font); cursor: pointer; touch-action: manipulation; white-space: nowrap;
+}
+.hudpill::after { content: ""; position: absolute; inset: -7px -4px; }
+.hudpill.ready { background: var(--gold); color: var(--plum); box-shadow: 0 3px 0 #C9962B; }
+.hud:focus-visible, .hudpill:focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; }
+@media (hover: hover) { .hud:hover, .hudpill:hover { filter: brightness(1.25); } .hudpill.ready:hover { filter: brightness(1.06); } }
+
+.pausecard {
+  position: absolute; z-index: 3; background: var(--cream); border-radius: 22px; padding: 14px 16px 6px; text-align: center;
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.5), inset 0 0 0 2px rgba(255, 255, 255, 0.7);
+  animation: pop 0.22s cubic-bezier(0.2, 1.3, 0.4, 1);
+}
+.pausecard h2 { font-size: 22px; margin-bottom: 2px; }
+.pausecard p { font-size: 13.5px; margin-bottom: 10px; }
+.pausecard .btn { min-height: 48px; font-size: 20px; }
+.pauserow { display: flex; gap: 8px; }
+.pauserow .link { margin-top: 6px; }
+@media (prefers-reduced-motion: reduce) { .pausecard { animation: none; } }
+
+/* Keyboard help: on screen where there is a keyboard, spoken everywhere. */
+.keys { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (hover: hover) and (pointer: fine) {
+  .keys { position: static; width: auto; height: auto; margin: 10px 0 -4px; overflow: visible; clip-path: none; white-space: normal; font-size: 12.5px; font-weight: 700; opacity: 0.6; }
+}
+
+/* evidence labels */
+.ev { display: inline-block; margin: 3px 2px 0 0; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 800; line-height: 1.5; white-space: nowrap; }
+.ev-human { background: #DDF3E6; color: #12643F; }
+.ev-mouse { background: #FDE6D2; color: #8A4500; }
+.ev-culture, .ev-review { background: #E3EEFB; color: #1E4E8C; }
+.ev-rule, .ev-food { background: #EDE7F2; color: #4A3A5E; }
+.sheet p a, .sheet .row a { color: #16806B; font-size: 12.5px; font-weight: 700; margin-right: 6px; white-space: nowrap; }
+.sheet .rows.dark a { color: #8FF0DC; }
+.sheet .rows.dark { padding: 12px; }
+.sheet .row { align-items: start; }
+.nick { opacity: 0.7; font-weight: 700; }
+
+/* results */
+.simnote { margin: -2px 0 8px; font-size: 12.5px; font-weight: 700; opacity: 0.65; }
+.chart { margin: 2px 0 10px; }
+.chart svg { display: block; width: 100%; height: auto; background: #fff; border-radius: 12px; }
+.chart text { font: 700 9.5px var(--font); fill: rgba(42, 27, 61, 0.62); }
+.chart figcaption { margin-top: 4px; font-size: 12.5px; opacity: 0.75; }
+.why { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.why > div { background: #fff; border-radius: 12px; padding: 8px 10px; }
+.why h3 { margin: 0 0 4px; font-size: 11.5px; letter-spacing: 0.03em; color: #12643F; }
+.why > div + div h3 { color: #B5352E; }
+.why ul { list-style: none; margin: 0; padding: 0; font-size: 13px; font-weight: 700; line-height: 1.25; }
+.why li { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; padding: 2px 0; }
+.why li b { font-family: var(--display); color: #12643F; }
+.why .minus b { color: #B5352E; }
+.whynote { margin: 4px 0 10px; font-size: 12px; opacity: 0.65; }
+.gauge { grid-template-columns: 122px 1fr; }

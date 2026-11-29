@@ -7,7 +7,8 @@
  *   microbes -> butyrate, mucus barrier, inflammation -> health (slowest)
  *
  * All food and microbe facts live in NUTRIENTS, FOODS and TAXA below so the
- * lab can review them in one place.
+ * lab can review them in one place. The score, the food amounts, the "fed"
+ * line and the timescale are game rules. No study validates their numbers.
  */
 (function (root, factory) {
   var api = factory();
@@ -16,107 +17,135 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  // teach = what training mode says the first time you eat this kind of food.
-  // feeds = the groups that training mode points at.
-  var NUTRIENTS = {
-    fructan: { name: 'Inulin', color: '#FFE08A', feeds: ['bifido'],
-      teach: 'You cannot digest this fiber. Bifidobacterium can. Watch it multiply.' },
-    starch: { name: 'Resistant starch', color: '#F3EEE3', feeds: ['bromii', 'roseburia'],
-      teach: 'Ruminococcus breaks it open. Roseburia shares the pieces and makes butyrate.' },
-    pectin: { name: 'Pectin', color: '#9BE7A8', feeds: ['faecali', 'bacteroides'],
-      teach: 'Pectin feeds Faecalibacterium, a top butyrate maker. Bacteroides takes a share.' },
-    glucan: { name: 'Beta-glucan', color: '#7FE3E0', feeds: ['roseburia', 'bacteroides'],
-      teach: 'Beta-glucan feeds Roseburia, a butyrate maker. Bacteroides takes a share.' },
-    poly: { name: 'Polyphenols', color: '#B79CFF', feeds: ['akk'],
-      teach: 'These plant pigments favor Akkermansia, which lives in your mucus layer.' },
-    live: { name: 'Live microbes', color: '#C9F27B', feeds: ['lacto'],
-      teach: 'Fermented foods carry live microbes. Lactobacillus joins your gut for a while, then moves on.' },
-    fat: { name: 'Saturated fat', color: '#FFC14D', feeds: ['bilophila'],
-      teach: 'Fat brings bile into your gut. Bilophila thrives on bile. The fiber eaters get nothing.' },
-    sugar: { name: 'Added sugar', color: '#FFFFFF', feeds: [],
-      teach: 'Sugar is absorbed before it reaches your gut microbes. They get nothing to eat.' },
-    // Not a pool. Only the lesson for foods that carry several fibers at once.
-    mixed: { name: 'Mixed fibers', color: '#9BE7A8', feeds: ['bacteroides'],
-      teach: 'Several fibers at once. Bacteroides, the generalist, can digest them all.' }
+  // Every claim carries its evidence. ev: human | mouse | culture | review | food | rule.
+  // "food" means a plain fact about what a food contains. "rule" means a game rule,
+  // not a finding. src points at REFS below.
+  var EVIDENCE = { human: 'Human study', mouse: 'Mouse study', culture: 'Lab culture', review: 'Review', food: 'Food composition', rule: 'Game rule' };
+  var REFS = {
+    sender: { label: 'Sender 2016', url: 'https://pubmed.ncbi.nlm.nih.gov/27541692/' },
+    david: { label: 'David 2014', url: 'https://pubmed.ncbi.nlm.nih.gov/24336217/' },
+    desai: { label: 'Desai 2016', url: 'https://pubmed.ncbi.nlm.nih.gov/27863247/' },
+    sonnenburg: { label: 'Sonnenburg 2016', url: 'https://pubmed.ncbi.nlm.nih.gov/26762459/' },
+    wastyk: { label: 'Wastyk 2021', url: 'https://pubmed.ncbi.nlm.nih.gov/34256014/' },
+    ze: { label: 'Ze 2012', url: 'https://pubmed.ncbi.nlm.nih.gov/22343308/' },
+    devkota: { label: 'Devkota 2012', url: 'https://pubmed.ncbi.nlm.nih.gov/22722865/' },
+    vandeputte: { label: 'Vandeputte 2017', url: 'https://pubmed.ncbi.nlm.nih.gov/28213610/' },
+    lopez: { label: 'Lopez-Siles 2012', url: 'https://pubmed.ncbi.nlm.nih.gov/22101049/' },
+    roopchand: { label: 'Roopchand 2015', url: 'https://pubmed.ncbi.nlm.nih.gov/25845659/' },
+    byndloss: { label: 'Byndloss 2017', url: 'https://pubmed.ncbi.nlm.nih.gov/28798125/' },
+    litvak: { label: 'Litvak 2018', url: 'https://pubmed.ncbi.nlm.nih.gov/30498100/' },
+    mazmanian: { label: 'Mazmanian 2008', url: 'https://pubmed.ncbi.nlm.nih.gov/18509436/' },
+    everard: { label: 'Everard 2013', url: 'https://pubmed.ncbi.nlm.nih.gov/23671105/' },
+    sokol: { label: 'Sokol 2008', url: 'https://pubmed.ncbi.nlm.nih.gov/18936492/' },
+    sheridan: { label: 'Sheridan 2016', url: 'https://pubmed.ncbi.nlm.nih.gov/28348841/' },
+    belenguer: { label: 'Belenguer 2006', url: 'https://pubmed.ncbi.nlm.nih.gov/16672507/' }
   };
 
-  // n     = how much of each nutrient reaches the colon (0 to 1).
-  // fill  = how much room the food takes in your stomach (out of 100).
-  // feeds = the group shown on the food's badge. It is the group that gains most.
+  // teach = what the tutorial says the first time you eat this kind of food.
+  // feeds = the groups the tutorial points at.
+  var NUTRIENTS = {
+    fructan: { name: 'Inulin-type fructans', color: '#FFE08A', feeds: ['bifido'], ev: 'human', src: 'vandeputte',
+      teach: 'Your own enzymes cannot break this fiber down. Many bifidobacteria can. Watch them multiply.' },
+    starch: { name: 'Resistant starch', color: '#F3EEE3', feeds: ['bromii', 'roseburia'], ev: 'culture', src: 'ze',
+      teach: 'Ruminococcus bromii opens resistant starch up. Others, like Roseburia, share the pieces and make butyrate.' },
+    pectin: { name: 'Pectin', color: '#9BE7A8', feeds: ['faecali', 'bacteroides'], ev: 'culture', src: 'lopez',
+      teach: 'Pectin can feed several microbes, including some Faecalibacterium strains that make butyrate.' },
+    glucan: { name: 'Beta-glucan', color: '#7FE3E0', feeds: ['roseburia', 'bacteroides'], ev: 'culture', src: 'sheridan',
+      teach: 'Several gut microbes can ferment beta-glucan, including some butyrate producers.' },
+    poly: { name: 'Polyphenols', color: '#B79CFF', feeds: ['akk'], ev: 'mouse', src: 'roopchand',
+      teach: 'Polyphenols are plant compounds. In some mouse studies, polyphenol-rich diets came with more Akkermansia.' },
+    live: { name: 'Live microbes', color: '#C9F27B', feeds: ['lacto'], ev: 'human', src: 'david',
+      teach: 'Fermented foods with live cultures bring microbes that visit your gut for a while, then move on.' },
+    fat: { name: 'Saturated fat', color: '#FFC14D', feeds: ['bilophila'], ev: 'mouse', src: 'devkota',
+      teach: 'In mouse studies, some saturated fats changed bile acids in ways that favored Bilophila.' },
+    sugar: { name: 'Added sugar', color: '#FFFFFF', feeds: [], ev: 'food', src: null,
+      teach: 'Sugar is mostly absorbed in the small intestine. It brings no dietary fiber for colon microbes.' },
+    // Not a pool. Only the lesson for foods that carry several fibers at once.
+    mixed: { name: 'Mixed fibers', color: '#9BE7A8', feeds: ['bacteroides'], ev: 'mouse', src: 'desai',
+      teach: 'A mixture of fibers. Different microbes each take a share. Many Bacteroides species can use several of them.' }
+  };
+
+  // n     = how much of each nutrient reaches the colon in this model (0 to 1). Illustrative, not measured.
+  // fill  = how much room the food takes on the stomach meter (out of 100). A game rule.
+  // feeds = the group shown on the food's badge. It is the group that gains most in the model.
   var FOODS = [
-    { id: 'onion', name: 'Onion', kind: 'plant', key: 'inulin', fill: 6, feeds: 'bifido',
+    { id: 'onion', name: 'Onion', kind: 'plant', key: 'fructans', fill: 6, feeds: 'bifido', ev: 'human', src: 'vandeputte',
       n: { fructan: 1.0 },
-      fact: 'Inulin feeds Bifidobacterium.' },
-    { id: 'banana', name: 'Green banana', kind: 'plant', key: 'resistant starch', fill: 12, feeds: 'bromii',
+      fact: 'Onion contains fructans that some bifidobacteria can use.' },
+    { id: 'banana', name: 'Green banana', kind: 'plant', key: 'resistant starch', fill: 12, feeds: 'bromii', ev: 'culture', src: 'ze',
       n: { starch: 0.9, fructan: 0.15 },
-      fact: 'Resistant starch feeds Ruminococcus.' },
-    { id: 'oats', name: 'Oats', kind: 'plant', key: 'beta-glucan', fill: 13, feeds: 'roseburia',
+      fact: 'Green banana contains resistant starch that some gut microbes can break down.' },
+    { id: 'oats', name: 'Oats', kind: 'plant', key: 'beta-glucan', fill: 13, feeds: 'roseburia', ev: 'culture', src: 'sheridan',
       n: { glucan: 1.0, starch: 0.25 },
-      fact: 'Beta-glucan feeds Roseburia and Bacteroides.' },
-    { id: 'beans', name: 'Beans', kind: 'plant', key: 'resistant starch', fill: 14, feeds: 'bromii',
+      fact: 'Oat beta-glucan can be fermented by several gut microbes, including some butyrate producers.' },
+    { id: 'beans', name: 'Beans', kind: 'plant', key: 'resistant starch', fill: 14, feeds: 'bromii', ev: 'culture', src: 'ze',
       n: { starch: 0.8, fructan: 0.35 },
-      fact: 'Beans bring starch that Ruminococcus opens up.' },
-    { id: 'apple', name: 'Apple', kind: 'plant', key: 'pectin', fill: 9, feeds: 'faecali',
+      fact: 'Beans provide resistant starch and other fibers for a community of microbes.' },
+    { id: 'apple', name: 'Apple', kind: 'plant', key: 'pectin', fill: 9, feeds: 'faecali', ev: 'culture', src: 'lopez',
       n: { pectin: 1.0, poly: 0.3 },
-      fact: 'Pectin feeds Faecalibacterium.' },
-    { id: 'broccoli', name: 'Broccoli', kind: 'plant', key: 'mixed fibers', fill: 7, feeds: 'bacteroides', main: 'mixed',
+      fact: 'Apple pectin can feed several microbes, including some Faecalibacterium strains.' },
+    { id: 'broccoli', name: 'Broccoli', kind: 'plant', key: 'mixed fibers', fill: 7, feeds: 'bacteroides', main: 'mixed', ev: 'mouse', src: 'desai',
       n: { pectin: 0.4, glucan: 0.3, fructan: 0.3, poly: 0.15 },
-      fact: 'Mixed fibers feed many groups at once.' },
-    { id: 'berries', name: 'Blueberries', kind: 'plant', key: 'polyphenols', fill: 7, feeds: 'akk',
+      fact: 'Broccoli brings a mixture of fibers that different microbes can use.' },
+    { id: 'berries', name: 'Blueberries', kind: 'plant', key: 'polyphenols', fill: 7, feeds: 'akk', ev: 'mouse', src: 'roopchand',
       n: { poly: 1.0, pectin: 0.25 },
-      fact: 'Polyphenols favor Akkermansia.' },
-    { id: 'yogurt', name: 'Yogurt', kind: 'ferment', key: 'live microbes', fill: 10, feeds: 'lacto',
+      fact: 'Berries contain polyphenols. Some mouse studies link polyphenol-rich diets with more Akkermansia.' },
+    { id: 'yogurt', name: 'Yogurt', kind: 'ferment', key: 'live cultures', fill: 10, feeds: 'lacto', ev: 'human', src: 'david',
       n: { live: 1.0 },
-      fact: 'Live Lactobacillus visit for a while.' },
-    { id: 'kimchi', name: 'Kimchi', kind: 'ferment', key: 'live microbes', fill: 6, feeds: 'lacto',
+      fact: 'Yogurt with live cultures brings microbes that may pass through your gut.' },
+    { id: 'kimchi', name: 'Kimchi', kind: 'ferment', key: 'live cultures', fill: 6, feeds: 'lacto', ev: 'human', src: 'wastyk',
       n: { live: 0.8, pectin: 0.3 },
-      fact: 'Fermented foods add live microbes.' },
-    { id: 'burger', name: 'Cheeseburger', kind: 'junk', key: 'saturated fat', fill: 30, feeds: 'bilophila',
+      fact: 'Kimchi that has not been heat-treated can contain live microbes, along with plant fiber.' },
+    { id: 'burger', name: 'Cheeseburger', kind: 'junk', key: 'saturated fat', fill: 30, feeds: 'bilophila', ev: 'mouse', src: 'devkota',
       n: { fat: 1.0 },
-      fact: 'Fat brings bile. Bilophila thrives on it.' },
-    { id: 'fries', name: 'Fries', kind: 'junk', key: 'fat, little fiber', fill: 22, feeds: 'bilophila',
-      n: { fat: 0.7, starch: 0.08 },
-      fact: 'Lots of fat. Almost no fiber for microbes.' },
-    { id: 'soda', name: 'Soda', kind: 'junk', key: 'added sugar', fill: 14, feeds: null,
+      fact: 'Some diets high in saturated fat change bile acids in ways that favor Bilophila.' },
+    { id: 'fries', name: 'Fries', kind: 'junk', key: 'added fat', fill: 22, feeds: 'bilophila', ev: 'food', src: null,
+      n: { fat: 0.7, starch: 0.2 },
+      fact: 'Fries contain potato fiber and added fat. Portion size and preparation matter.' },
+    { id: 'soda', name: 'Soda', kind: 'junk', key: 'added sugar', fill: 14, feeds: null, ev: 'food', src: null,
       n: { sugar: 1.0 },
-      fact: 'Sugar is absorbed early. Microbes get nothing.' },
-    { id: 'donut', name: 'Donut', kind: 'junk', key: 'sugar and fat', fill: 22, feeds: 'bilophila',
-      n: { sugar: 0.7, fat: 0.6 },
-      fact: 'Sugar and fat, but no fiber.' }
+      fact: 'Regular soda provides added sugar but no dietary fiber for colon microbes.' },
+    { id: 'donut', name: 'Donut', kind: 'junk', key: 'sugar and fat', fill: 22, feeds: 'bilophila', ev: 'food', src: null,
+      n: { sugar: 0.7, fat: 0.6, starch: 0.05 },
+      fact: 'Donuts usually provide little fiber alongside added sugar and fat.' }
   ];
 
+  // name    = the short scientific name used in play.
+  // species = the precise organism the evidence is about. Used on the science page.
+  // short   = the character's nickname.
+  // needs   = foods to try when the group runs low in this model. Always more than one.
   var TAXA = [
-    { id: 'bifido', name: 'Bifidobacterium', short: 'Bifido', color: '#4C8DF0',
-      eats: ['fructan', 'starch'],
-      role: 'Loves inulin. Makes acetate that feeds other microbes.',
-      needs: 'inulin (onion, beans)' },
-    { id: 'bromii', name: 'Ruminococcus', short: 'Rumino', color: '#9A72E8',
-      eats: ['starch'],
-      role: 'A keystone. It opens up resistant starch so others can share.',
-      needs: 'resistant starch (banana, beans)' },
-    { id: 'bacteroides', name: 'Bacteroides', short: 'Bacteroides', color: '#19A796',
-      eats: ['pectin', 'glucan', 'fructan'],
-      role: 'Generalists with a huge fiber toolkit. With no fiber, they eat mucus.',
-      needs: 'mixed fibers (broccoli)' },
-    { id: 'roseburia', name: 'Roseburia', short: 'Roseburia', color: '#4CAF6A',
-      eats: ['glucan', 'starch'],
-      role: 'Turns beta-glucan and starch leftovers into butyrate.',
-      needs: 'beta-glucan (oats)' },
-    { id: 'faecali', name: 'Faecalibacterium', short: 'Faecali', color: '#F2B21F',
-      eats: ['pectin'],
-      role: 'A top butyrate maker. Often low when the gut is inflamed.',
-      needs: 'pectin (apple)' },
-    { id: 'akk', name: 'Akkermansia', short: 'Akkermansia', color: '#F06CA0',
-      eats: ['poly'],
-      role: 'Lives in the mucus layer and helps keep it in shape.',
-      needs: 'polyphenols (berries)' },
-    { id: 'lacto', name: 'Lactobacillus', short: 'Lacto', color: '#9CCB3B',
-      eats: [],
-      role: 'Arrives with fermented foods. Mostly passes through.',
-      needs: 'fermented foods (yogurt, kimchi)' },
-    { id: 'bilophila', name: 'Bilophila', short: 'Bilophila', color: '#F2743A',
-      eats: ['fat'],
-      role: 'A normal resident that blooms on bile, which fat brings.',
+    { id: 'bifido', name: 'Bifidobacterium', species: 'Bifidobacterium (many species)', short: 'Bifido', color: '#4C8DF0',
+      eats: ['fructan', 'starch'], ev: 'human', src: 'vandeputte', src2: 'belenguer',
+      role: 'Many bifidobacteria can use inulin-type fructans. They make acetate and lactate that other microbes use.',
+      needs: 'onion or beans' },
+    { id: 'bromii', name: 'Ruminococcus', species: 'Ruminococcus bromii', short: 'Rumino', color: '#9A72E8',
+      eats: ['starch'], ev: 'culture', src: 'ze',
+      role: 'A keystone species for resistant starch. It opens the starch up so that other microbes can share it.',
+      needs: 'green banana or beans' },
+    { id: 'bacteroides', name: 'Bacteroides', species: 'Bacteroides (several species)', short: 'Bacteroides', color: '#19A796',
+      eats: ['pectin', 'glucan', 'fructan'], ev: 'mouse', src: 'desai',
+      role: 'Different species can break down many complex carbohydrates. Some can also use mucus sugars.',
+      needs: 'broccoli, oats or apple' },
+    { id: 'roseburia', name: 'Roseburia', species: 'Roseburia (some species)', short: 'Roseburia', color: '#4CAF6A',
+      eats: ['glucan', 'starch'], ev: 'culture', src: 'sheridan', src2: 'belenguer',
+      role: 'Butyrate producers. Some species can use beta-glucan, and they share starch that others open up.',
+      needs: 'oats, beans or green banana' },
+    { id: 'faecali', name: 'Faecalibacterium', species: 'Faecalibacterium prausnitzii', short: 'Faecali', color: '#F2B21F',
+      eats: ['pectin'], ev: 'culture', src: 'lopez', src2: 'sokol',
+      role: 'A butyrate producer. Many strains can use pectin. It is often less abundant in some inflammatory conditions.',
+      needs: 'apple, broccoli or onion' },
+    { id: 'akk', name: 'Akkermansia', species: 'Akkermansia muciniphila', short: 'Akkermansia', color: '#F06CA0',
+      eats: ['poly'], ev: 'mouse', src: 'everard',
+      role: 'Uses mucin, the main part of mucus, as its food. In one mouse study, giving it thickened the mucus layer. More is not always better.',
+      needs: 'berries or apple' },
+    { id: 'lacto', name: 'Lactobacillus', species: 'Lactobacillus and other food microbes', short: 'Lacto', color: '#9CCB3B',
+      eats: [], ev: 'human', src: 'david',
+      role: 'Arrives with some fermented foods and mostly passes through. Not every product carries live cultures.',
+      needs: 'yogurt or kimchi' },
+    { id: 'bilophila', name: 'Bilophila', species: 'Bilophila wadsworthia', short: 'Bilophila', color: '#F2743A',
+      eats: ['fat'], ev: 'mouse', src: 'devkota',
+      role: 'A normal resident. In mice, a milk-fat diet changed bile acids in ways that let it expand. It is not a group to feed.',
       needs: 'nothing extra' }
   ];
 
@@ -141,7 +170,7 @@
       I: 0.05,  // inflammation, 0 to 1
       D: 0.8,   // diversity (effective number of groups / 8)
       rich: 8,  // groups above the quiet line
-      fed: 8,   // groups at or above the fed line. This is what health rewards.
+      fed: 7,   // of the seven food-supported groups, how many are at or above the fed line
       div: 1,   // the same idea as a smooth 0 to 1 score
       starve: 0, // 1 = no fiber at all for the microbes
       hunger: 0, // 1 = the runner's own stomach is empty. Set by the game.
@@ -184,8 +213,8 @@
         var p = a[id] / sum;
         if (p > 0) Hs -= p * Math.log(p);
         if (a[id] >= QUIET) rich++;
-        // Bilophila is a resident that needs no feeding, so it always counts.
-        if (a[id] >= FED || id === 'bilophila') fed++;
+        // Seven groups can be supported by food. Bilophila is not a target, so it is not counted.
+        if (id !== 'bilophila' && a[id] >= FED) fed++;
         // Health credit ramps up as a group nears the fed line, so there is no cliff.
         if (id !== 'bilophila') credit += clamp((a[id] - 0.18) / 0.22, 0, 1);
       }
@@ -267,7 +296,7 @@
   TAXA.forEach(function (t) { TAXON_BY_ID[t.id] = t; });
 
   return {
-    NUTRIENTS: NUTRIENTS, FOODS: FOODS, TAXA: TAXA, QUIET: QUIET, FED: FED,
+    NUTRIENTS: NUTRIENTS, FOODS: FOODS, TAXA: TAXA, QUIET: QUIET, FED: FED, REFS: REFS, EVIDENCE: EVIDENCE,
     FOOD_BY_ID: FOOD_BY_ID, TAXON_BY_ID: TAXON_BY_ID,
     createSim: createSim, clamp: clamp
   };
