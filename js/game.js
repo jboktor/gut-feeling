@@ -10,6 +10,7 @@
 
   var DAYS = 7, DAY_LEN = 11;
   var TUTOR_DAYS = 3; // the tutorial is a short practice round, not a full week
+  var READ_MORE = 4; // extra seconds each tutorial card stays up before it closes itself. A tap still closes it sooner.
   var MIN_GAP = 96;   // the least distance between two foods. They never sit one above the other.
   var GROUND = 40, CHAR_X = 66, GRAV = 1500, JUMP_V = 545;
   var LOW_Y = 19, HIGH_Y = 96, FOOD_R = 13;
@@ -527,7 +528,7 @@
   function foodLesson(food, main) {
     return { delay: 0.27, food: food, steps: [{
       hole: 'gut', card: 'world', icon: food.id, title: food.name, chip: food.key, text: NUT[main].teach,
-      taxa: NUT[main].feeds, color: NUT[main].color, ev: NUT[main].ev, min: 0.6, auto: st.taughtN++ === 0 ? 3.4 : 2.3
+      taxa: NUT[main].feeds, color: NUT[main].color, ev: NUT[main].ev, min: 0.6, auto: (st.taughtN++ === 0 ? 3.4 : 2.3) + READ_MORE
     }] };
   }
   // Two taps, then you are running. Everything else is taught as it happens.
@@ -547,7 +548,7 @@
     if (training && st.mode === 'play' && !st.evTaught[key] && (key === 'goal' || st.evN < 2)) {
       st.evTaught[key] = true;
       if (key !== 'goal') st.evN++;
-      var step = { hole: 'gut', card: 'world', title: title, text: text, color: color, taxa: [], min: 0.6, auto: 2.6 }, k;
+      var step = { hole: 'gut', card: 'world', title: title, text: text, color: color, taxa: [], min: 0.6, auto: 2.6 + READ_MORE }, k;
       for (k in opts) step[k] = opts[k];
       st.lessonQ.push({ delay: 0, steps: [step] });
     } else if (short) say(short, color, 2);
