@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#1B1230">
+<meta name="description" content="A 90-second game about food, gut microbes, and health.">
+<title>Gut Feeling: feed your microbes</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<canvas id="game" aria-label="Game area. Tap or press space to jump."></canvas>
+
+<div id="title" class="overlay show">
+  <div class="card intro">
+    <div class="kicker">Mazmanian Lab · Caltech</div>
+    <h1>Gut Feeling</h1>
+    <p class="sub">Feed your gut microbes for 7 days.<br>See what they do for you.</p>
+    <ol class="how">
+      <li><b>Tap</b> to jump. Tap again in the air for a double jump.</li>
+      <li><b>Grab</b> a food by touching it. <b>Skip</b> it by jumping over.</li>
+      <li><b>Watch</b> your microbes below. Effects build up slowly.</li>
+    </ol>
+    <button class="btn" id="startBtn">Start</button>
+    <button class="link" id="sciBtn1">The science behind the game</button>
+  </div>
+</div>
+
+<div id="end" class="overlay">
+  <div class="card result" id="endCard"></div>
+</div>
+
+<div id="sci" class="overlay top">
+  <div class="card sheet">
+    <button class="close" id="sciClose" aria-label="Close">×</button>
+    <h2>The science</h2>
+    <p>Trillions of microbes live in your large intestine. You cannot digest fiber, but they can. What you eat decides which of them grow.</p>
+
+    <h3>Three things the game tracks</h3>
+    <p><b>Diversity.</b> Different fibers feed different microbes. A varied plant diet supports more groups.</p>
+    <p><b>Butyrate.</b> Some microbes turn fiber into butyrate, a small fatty acid. It is the main fuel for the cells that line your colon.</p>
+    <p><b>Mucus barrier.</b> A layer of mucus keeps microbes off your gut lining. When fiber runs out, some microbes eat the mucus instead. A thin barrier lets microbes reach the lining, and that drives inflammation.</p>
+
+    <h3>The microbes</h3>
+    <div id="sciTaxa" class="rows dark"></div>
+    <p class="note">No microbe here is a villain. Each one is a normal resident. Health depends on the balance.</p>
+
+    <h3>The foods</h3>
+    <div id="sciFoods" class="rows"></div>
+
+    <h3>What we simplified</h3>
+    <p>Real changes take days to weeks, and every person's gut is different. The game squeezes a day into 11 seconds. A real gut holds hundreds of species, not eight. Some links come mostly from mouse studies, such as polyphenols and Akkermansia.</p>
+
+    <h3>From our lab</h3>
+    <p>A gut microbe called <i>Bacteroides fragilis</i> makes a sugar molecule that calms the immune system and protects mice from gut inflammation. Microbes do more than digest food. They talk to the body.</p>
+
+    <h3>Sources</h3>
+    <ol class="refs" id="refs">
+      <li>David LA, et al. Diet rapidly and reproducibly alters the human gut microbiome. <i>Nature</i>. 2014. <a href="https://pubmed.ncbi.nlm.nih.gov/24336217/" target="_blank" rel="noopener">PubMed</a></li>
+      <li>Desai MS, et al. A dietary fiber-deprived gut microbiota degrades the colonic mucus barrier and enhances pathogen susceptibility. <i>Cell</i>. 2016. <a href="https://pubmed.ncbi.nlm.nih.gov/27863247/" target="_blank" rel="noopener">PubMed</a></li>
+      <li>Sonnenburg ED, et al. Diet-induced extinctions in the gut microbiota compound over generations. <i>Nature</i>. 2016. <a href="https://pubmed.ncbi.nlm.nih.gov/26762459/" target="_blank" rel="noopener">PubMed</a></li>
+      <li>Wastyk HC, et al. Gut-microbiota-targeted diets modulate human immune status. <i>Cell</i>. 2021. <a href="https://pubmed.ncbi.nlm.nih.gov/34256014/" target="_blank" rel="noopener">PubMed</a></li>
+      <li>Ze X, et al. Ruminococcus bromii is a keystone species for the degradation of resistant starch in the human colon. <i>ISME J</i>. 2012. <a href="https://pubmed.ncbi.nlm.nih.gov/22343308/" target="_blank" rel="noopener">PubMed</a></li>
+      <li>Devkota S, et al. Dietary-fat-induced taurocholic acid promotes pathobiont expansion and colitis in Il10−/− mice. <i>Nature</i>. 2012. <a href="https://pubmed.ncbi.nlm.nih.gov/22722865/" target="_blank" rel="noopener">PubMed</a></li>
+      <li>Vandeputte D, et al. Prebiotic inulin-type fructans induce specific changes in the human gut microbiota. <i>Gut</i>. 2017. <a href="https://pubmed.ncbi.nlm.nih.gov/28213610/" target="_blank" rel="noopener">PubMed</a></li>
+      <li>Lopez-Siles M, et al. Cultured representatives of two major phylogroups of human colonic Faecalibacterium prausnitzii can utilize pectin, uronic acids, and host-derived substrates for growth. <i>Appl Environ Microbiol</i>. 2012. <a href="https://pubmed.ncbi.nlm.nih.gov/22101049/" target="_blank" rel="noopener">PubMed</a></li>
+      <li>Roopchand DE, et al. Dietary polyphenols promote growth of the gut bacterium Akkermansia muciniphila and attenuate high-fat diet-induced metabolic syndrome. <i>Diabetes</i>. 2015. <a href="https://pubmed.ncbi.nlm.nih.gov/25845659/" target="_blank" rel="noopener">PubMed</a></li>
+      <li>Mazmanian SK, Round JL, Kasper DL. A microbial symbiosis factor prevents intestinal inflammatory disease. <i>Nature</i>. 2008. <a href="https://pubmed.ncbi.nlm.nih.gov/18509436/" target="_blank" rel="noopener">PubMed</a></li>
+    </ol>
+    <p class="note">This game is for learning. It is not medical advice.</p>
+  </div>
+</div>
+
+<script src="js/sim.js"></script>
+<script src="js/art.js"></script>
+<script src="js/game.js"></script>
+</body>
+</html>
