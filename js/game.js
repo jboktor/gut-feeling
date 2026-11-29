@@ -10,7 +10,6 @@
   var DAYS = 7, DAY_LEN = 11, RUN_LEN = DAYS * DAY_LEN;
   var GROUND = 40, CHAR_X = 66, GRAV = 1500, JUMP_V = 545;
   var LOW_Y = 19, HIGH_Y = 96, FOOD_R = 13;
-  var PER = 10; // microbes drawn per unit of abundance
   var HINTS_T = ['Tap to jump and grab it', 'Stay on the ground to eat it', 'Jump over to skip it. Or eat it and see.', 'High or low? You choose'];
   var SLOW = 0.55; // training mode runs the world in slow motion
   // Full-speed difficulty, all in one place.
@@ -104,18 +103,59 @@
     L.pad = 8 * u; L.legY = 21 * u; L.rowH = 23 * u;
     L.gaugeY = L.legY + 2 * L.rowH + 4 * u;
     L.lumTop = L.gaugeY + 21 * u;
-    L.epiH = clamp(gut.h * 0.095, 26 * u, 46 * u);
-    L.epiTop = gut.h - L.epiH;
-    L.mucMax = gut.h * 0.15;
-    L.mu = 0.94 * u;
-    L.nCell = Math.max(8, Math.round(gut.w / (27 * u)));
+    // The bottom of the gut view is tissue: lining cells on top, crypts dipping
+    // into the wall, and a blood vessel. Everything above is the lumen.
+    L.cellH = clamp(gut.h * 0.058, 20 * u, 27 * u);
+    L.tisH = clamp(gut.h * 0.25, 86 * u, 128 * u);
+    L.epiTop = gut.h - L.tisH;
+    L.mucMax = gut.h * 0.11;
+    L.mu = 0.86 * u;
+    buildTissue();
+    // microbes drawn per unit of abundance: more when there is room
+    L.per = clamp(Math.round(gut.w * (L.epiTop - L.mucMax * 0.6 - L.lumTop) / 5600), 9, 14);
     buildSprites();
     if (old && st) {
       var kx = gut.w / old.gut.w, ky = gut.h / old.gut.h;
       st.agents.forEach(function (a) { a.x *= kx; a.y *= ky; });
       st.bits.forEach(function (b) { b.x *= kx; b.y *= ky; b.ty *= ky; });
-      st.buty.length = 0;
+      st.buty.length = 0; st.o2.length = 0; st.cellGlow = [];
     }
+  }
+
+  // Lay out the cells of the gut wall once per screen size.
+  // type: C = colonocyte, GC = goblet cell, TA = dividing cell, SC = stem cell.
+  // side: which way the cell's top (apical) face points.
+  function buildTissue() {
+    var g = L.gut, u = L.u, E0 = L.epiTop, ch = L.cellH, cells = [], crypts = [], i, k;
+    var co = 15 * u, wd = 17 * u, depth = L.tisH - 12 * u;
+    var fr = g.w > 560 * u ? [0.2, 0.54, 0.86] : [0.27, 0.76];
+    fr.forEach(function (f) { crypts.push({ x: Math.round(g.w * f), w: co, d: depth }); });
+    var edges = [0];
+    crypts.forEach(function (c) { edges.push(c.x - co / 2 - wd, c.x + co / 2 + wd); });
+    edges.push(g.w);
+    for (i = 0; i < edges.length; i += 2) {
+      var x0 = edges[i], x1 = edges[i + 1], nc = Math.max(1, Math.round((x1 - x0) / (24 * u))), cw = (x1 - x0) / nc;
+      for (k = 0; k < nc; k++) cells.push({ x: x0 + k * cw, y: E0, w: cw, h: ch, side: 'top', type: cells.length % 3 === 1 ? 'GC' : 'C', surf: true });
+    }
+    crypts.forEach(function (c, ci) {
+      var wallH = c.d - wd, rows = Math.max(3, Math.round(wallH / (16 * u))), rh = wallH / rows, r;
+      var left = ['C', 'GC', 'C', 'TA', 'TA', 'TA'], right = ['GC', 'C', 'GC', 'TA', 'TA', 'TA'];
+      for (r = 0; r < rows; r++) {
+        var deep = r >= rows - 2;
+        cells.push({ x: c.x - co / 2 - wd, y: E0 + r * rh, w: wd, h: rh, side: 'right', type: deep ? 'TA' : left[(r + ci) % 3], top: r === 0 });
+        cells.push({ x: c.x + co / 2, y: E0 + r * rh, w: wd, h: rh, side: 'left', type: deep ? 'TA' : right[(r + ci) % 3], top: r === 0 });
+      }
+      cells.push({ x: c.x - co / 2 - wd, y: E0 + wallH, w: wd, h: wd, side: 'right', type: 'TA' });
+      cells.push({ x: c.x + co / 2, y: E0 + wallH, w: wd, h: wd, side: 'left', type: 'TA' });
+      cells.push({ x: c.x - co / 2, y: E0 + wallH, w: co, h: wd, side: 'top', type: 'SC' });
+      c.lumen = { x: c.x - co / 2, y: E0 - 2, w: co, h: wallH + 2 };
+    });
+    L.cells = cells; L.crypts = crypts;
+    L.surf = []; L.tops = [];
+    cells.forEach(function (c, idx) { if (c.surf && c.type === 'C') L.surf.push(idx); if (c.surf || c.top) L.tops.push(idx); });
+    var vx = crypts.length === 3 ? (crypts[0].x + crypts[1].x) / 2 : (crypts[0].x + crypts[1].x) / 2;
+    var room = L.tisH - ch, vry = Math.min(23 * u, room * 0.3);
+    L.vessel = { x: vx, y: E0 + ch + room * 0.44, rx: vry * 1.5, ry: vry };
   }
 
   var spr = { food: {}, mic: {}, bokeh: {} };
@@ -157,14 +197,15 @@
       toast: null, banner: null, jumped: false, eaten: {}, hist: [], histT: 0, endT: 0, shownH: 0,
       lesson: null, lessonQ: [], lessonCool: 0, taught: {}, evTaught: {}, H0: 0, fx: [], ripples: [],
       stomach: STOMACH.start, fullN: 0, hungryT: 0, floats: [],
-      goal: null, stars: 0, goalsN: 0, lastFeed: null
+      goal: null, stars: 0, goalsN: 0, lastFeed: null,
+      o2: [], o2Acc: 0, ox: 0, gfl: [], evN: 0
     };
     st.nextSpawn = st.dist + 250;
     st.shownH = st.sim.H;
     st.H0 = st.sim.H;
     TAXA.forEach(function (t) {
       st.quiet[t.id] = st.sim.a[t.id] < QUIET; st.cool[t.id] = 0; st.mood[t.id] = 0; st.trend[t.id] = 0;
-      var n = Math.max(1, Math.round(st.sim.a[t.id] * PER));
+      var n = Math.max(1, Math.round(st.sim.a[t.id] * L.per));
       for (var i = 0; i < n; i++) spawnAgent(t.id, false);
     });
   }
@@ -177,20 +218,29 @@
   }
 
   function spawnAgent(tax, fromParent) {
-    var z = zone(), g = L.gut, u = L.u, x, y, parent = null, born = 1;
+    var z = zone(), g = L.gut, u = L.u, x, y, parent = null, born = 1, kx = 0, ky = 0;
     if (fromParent) {
+      // Prefer a parent that has just eaten, so eating visibly leads to dividing.
       var same = st.agents.filter(function (a) { return a.tax === tax && !a.dying; });
-      if (same.length && tax !== 'lacto') parent = same[(Math.random() * same.length) | 0];
+      var fed = same.filter(function (a) { return a.pulse > 0; });
+      if (same.length && tax !== 'lacto') parent = (fed.length ? fed : same)[(Math.random() * (fed.length || same.length)) | 0];
       born = 0;
     }
-    if (parent) { x = parent.x + rnd(-8, 8) * u; y = parent.y + rnd(-8, 8) * u; parent.pulse = 1; }
+    if (parent) {
+      // Binary fission: the cell stretches, then the two halves slide apart.
+      var ang = rnd(-0.5, 0.5) + (Math.random() < 0.5 ? 0 : Math.PI);
+      x = parent.x; y = parent.y; born = 0.55;
+      kx = Math.cos(ang) * 34 * u; ky = Math.sin(ang) * 16 * u;
+      parent.kx = -kx; parent.ky = -ky; parent.fis = 1; parent.pulse = 0;
+      st.gfl.push({ x: x, y: y - 12 * u, t: 0, col: S.TAXON_BY_ID[tax].color });
+    }
     else if (fromParent) { x = rnd(0.2, 0.8) * g.w; y = L.lumTop + 4 * u; }
     else { x = rnd(14 * u, g.w - 14 * u); y = rnd(z.lo, z.hi); }
     if (tax === 'akk' && !parent) y = rnd(z.mucTop + 3 * u, L.epiTop - 8 * u);
     st.agents.push({
       tax: tax, x: x, y: y, th: Math.random() * TAU, sp: rnd(9, 19), ph: Math.random() * TAU,
       sz: rnd(0.88, 1.1), born: born, pulse: 0, dying: 0, seekT: Math.random() * 0.4, tgt: null,
-      nib: Math.random() < 0.45
+      nib: Math.random() < 0.45, kx: kx, ky: ky, fis: parent ? 1 : 0
     });
   }
   function killAgent(tax) {
@@ -319,7 +369,7 @@
   function foodLesson(food, main) {
     return { delay: 0.27, food: food, steps: [{
       hole: 'gut', card: 'world', icon: food.id, title: food.name, chip: food.key, text: NUT[main].teach,
-      taxa: NUT[main].feeds, color: NUT[main].color, min: 1.7, cta: 'Tap to keep running'
+      taxa: NUT[main].feeds, color: NUT[main].color, min: 2.6, cta: 'Tap to keep running'
     }] };
   }
   function tourLesson() {
@@ -339,8 +389,10 @@
   // In training, a first-time event pauses the game and explains itself.
   // Otherwise it shows as a short message in the gut view.
   function tell(key, title, text, short, color, opts) {
-    if (training && st.mode === 'play' && !st.evTaught[key]) {
+    // At most three event pauses per run, plus the one that explains goals. More would drag.
+    if (training && st.mode === 'play' && !st.evTaught[key] && (key === 'goal' || st.evN < 3)) {
       st.evTaught[key] = true;
+      if (key !== 'goal') st.evN++;
       var step = { hole: 'gut', card: 'world', title: title, text: text, color: color, taxa: [], min: 1.2, cta: 'Tap to keep running' }, k;
       for (k in opts) step[k] = opts[k];
       st.lessonQ.push({ delay: 0, steps: [step] });
@@ -368,9 +420,14 @@
     var les = st.lesson, live = false;
     les.t += dt;
     if (les.food) {
-      if (!les.arrived && les.t >= 0.55) { les.arrived = true; les.simT = 4; arrive(les.food, true); }
+      if (!les.arrived && les.t >= 0.55) {
+        les.arrived = true; les.simT = 2.8; les.n0 = {};
+        les.steps[0].taxa.forEach(function (id) { les.n0[id] = st.agents.filter(function (a) { return a.tax === id && !a.dying; }).length; });
+        arrive(les.food, true);
+      }
       if (les.simT > 0) {
-        les.simT -= dt; st.sim.step(dt);
+        // twice normal speed, so the group grows while you watch
+        les.simT -= dt; st.sim.step(dt * 2);
         st.shownH += (st.sim.H - st.shownH) * Math.min(1, dt * 6);
         live = true;
       }
@@ -403,6 +460,12 @@
         'Microbes are reaching the gut lining. It is inflamed.', '#FF8A8A', { mark: 'lining' });
     }
     if (sim.I < 0.2) f.inf = false;
+    if (sim.ox > 0.6 && !f.ox) {
+      f.ox = true;
+      tell('ox', 'Oxygen is leaking in', 'Your gut lining burns butyrate with oxygen. With no butyrate, oxygen leaks into the gut. Microbes that need an oxygen-free home struggle.',
+        'No butyrate. Oxygen is leaking into your gut.', '#FF8A8A', { mark: 'lining' });
+    }
+    if (sim.ox < 0.3) f.ox = false;
     if (a.bilophila > 0.72 && !f.bil) {
       f.bil = true;
       tell('bil', 'Bilophila is taking over', 'It thrives on the bile that fatty food brings. When one group takes over, diversity falls.',
@@ -606,16 +669,22 @@
         st.mood[t.id] = av < QUIET ? -1 : (d > 0.05 || av > 0.5) ? 1 : (d < -0.08 && av < 0.4) ? -1 : 0;
         st.trend[t.id] = d > 0.05 ? 1 : d < -0.05 ? -1 : 0;
         if (st.cool[t.id] > 0) return;
-        var want = Math.max(1, Math.round(sim.a[t.id] * PER)), have = counts[t.id] || 0;
+        var want = Math.max(1, Math.round(sim.a[t.id] * L.per)), have = counts[t.id] || 0;
         if (have < want) { spawnAgent(t.id, true); st.cool[t.id] = 0.2; }
         else if (have > want) { killAgent(t.id); st.cool[t.id] = 0.28; }
       });
     }
     var reach = 150 * u; reach *= reach;
+    var focus = st.lesson && st.lesson.steps[st.lesson.i].taxa;
     for (i = st.agents.length - 1; i >= 0; i--) {
       ag = st.agents[i]; T = S.TAXON_BY_ID[ag.tax];
       if (ag.born < 1) ag.born = Math.min(1, ag.born + dt * 2.6);
-      if (ag.pulse > 0) ag.pulse -= dt * 3;
+      if (ag.pulse > 0) ag.pulse -= dt * 1.2;
+      if (ag.fis > 0) ag.fis -= dt * 2.4;
+      if (ag.kx || ag.ky) {
+        ag.x += ag.kx * dt; ag.y += ag.ky * dt;
+        var kd = Math.exp(-dt * 5); ag.kx *= kd; ag.ky *= kd;
+      }
       if (ag.dying) { ag.dying += dt; if (ag.dying > 1.1) { st.agents.splice(i, 1); continue; } }
       var mood = st.mood[ag.tax];
       ag.th += (Math.random() - 0.5) * 3.2 * dt;
@@ -641,6 +710,13 @@
           vx += tx / td * sp * 2.8; vy += ty / td * sp * 2.8;
           if (td < 10 * u) { ag.tgt.life = 0.25; ag.pulse = 1; ag.tgt = null; }
         }
+      }
+      // During a lesson, the group it is about drifts to the middle so you can watch it divide.
+      if (focus && focus.indexOf(ag.tax) >= 0 && ag.tax !== 'akk') {
+        // pull only from outside a loose central patch, so they gather without piling up
+        var fdx = g.w / 2 - ag.x, fdy = (z.lo + z.hi) / 2 - ag.y, fr = Math.min(g.w * 0.3, 95 * u), fh = Math.min((z.hi - z.lo) * 0.3, 55 * u);
+        if (Math.abs(fdx) > fr) vx += (fdx - (fdx > 0 ? fr : -fr)) * 1.4;
+        if (Math.abs(fdy) > fh) vy += (fdy - (fdy > 0 ? fh : -fh)) * 1.4;
       }
       var lo = z.lo, hi = z.hi;
       if (ag.tax === 'akk') { hi = L.epiTop - 7 * u; lo = Math.min(z.mucTop + 3 * u, hi - 8 * u); }
@@ -671,13 +747,44 @@
         }
       }
     }
-    var cw = g.w / L.nCell;
     for (i = st.buty.length - 1; i >= 0; i--) {
       var by = st.buty[i];
       by.y += 44 * u * dt; by.x += Math.sin(st.clock * 3 + by.ph) * 8 * u * dt;
-      if (by.y >= L.epiTop + 2) { st.cellGlow[clamp(Math.floor(by.x / cw), 0, L.nCell - 1)] = 1; st.buty.splice(i, 1); }
+      if (by.y >= L.epiTop + 2) {
+        // the nearest cell at the surface takes it up and burns it
+        var bi = L.tops[0], bd = 1e9;
+        for (j = 0; j < L.tops.length; j++) {
+          var tc = L.cells[L.tops[j]], dd = Math.abs(tc.x + tc.w / 2 - by.x);
+          if (dd < bd) { bd = dd; bi = L.tops[j]; }
+        }
+        st.cellGlow[bi] = 1; st.buty.splice(i, 1);
+      }
     }
-    for (i = 0; i < L.nCell; i++) if (st.cellGlow[i] > 0) st.cellGlow[i] -= dt * 1.6;
+    for (i = 0; i < L.cells.length; i++) if (st.cellGlow[i] > 0) st.cellGlow[i] -= dt * 1.6;
+
+    // Oxygen leaves the blood vessel for the lining. Healthy cells use it up.
+    // With little butyrate it passes through and rises into the gut.
+    st.ox += (sim.ox - st.ox) * Math.min(1, dt * 2.5);
+    st.o2Acc += dt * 2.6;
+    while (st.o2Acc >= 1 && L.surf.length) {
+      st.o2Acc -= 1;
+      var oc = L.cells[L.surf[(Math.random() * L.surf.length) | 0]], vv = L.vessel, oa = -Math.PI * rnd(0.12, 0.88);
+      st.o2.push({ x: vv.x + Math.cos(oa) * vv.rx, y: vv.y + Math.sin(oa) * vv.ry, tx: oc.x + oc.w / 2, ty: oc.y + oc.h * 0.45, leak: false, t: 0, vx: 0 });
+    }
+    for (i = st.o2.length - 1; i >= 0; i--) {
+      var o = st.o2[i];
+      if (!o.leak) {
+        var ox = o.tx - o.x, oy = o.ty - o.y, od = Math.sqrt(ox * ox + oy * oy);
+        if (od < 3 * u) {
+          if (Math.random() < st.ox) { o.leak = true; o.t = 0; o.vx = rnd(-7, 7) * u; }
+          else st.o2.splice(i, 1);
+        } else { o.x += ox / od * 50 * u * dt; o.y += oy / od * 50 * u * dt; }
+      } else {
+        o.t += dt; o.y -= 30 * u * dt; o.x += (o.vx + Math.sin(st.clock * 3 + i) * 5 * u) * dt;
+        if (o.t > 2.4) st.o2.splice(i, 1);
+      }
+    }
+    for (i = st.gfl.length - 1; i >= 0; i--) { st.gfl[i].t += dt; if (st.gfl[i].t > 0.9) st.gfl.splice(i, 1); }
     for (i = st.ripples.length - 1; i >= 0; i--) { st.ripples[i].t += dt; if (st.ripples[i].t > 0.6) st.ripples.splice(i, 1); }
     for (i = st.fx.length - 1; i >= 0; i--) { st.fx[i].t += dt; if (st.fx[i].t > 0.3) st.fx.splice(i, 1); }
     updateMsgs(dt);
@@ -791,8 +898,8 @@
       ctx.strokeStyle = bt ? bt.color : 'rgba(255,255,255,0.9)'; ctx.lineWidth = bt ? 2.4 : 1.4; ctx.stroke();
       ctx.drawImage(spr.food[f.id], fx - 22, fy - 22, 44, 44);
       // badge: the microbe this food feeds most
-      ctx.beginPath(); ctx.arc(fx + 14, fy + 14, 10, 0, TAU); ctx.fillStyle = '#24173A'; ctx.fill();
-      ctx.strokeStyle = bt ? bt.color : '#9A93A8'; ctx.lineWidth = 1.7; ctx.stroke();
+      ctx.beginPath(); ctx.arc(fx + 14, fy + 14, 10, 0, TAU); ctx.fillStyle = '#FFF4F0'; ctx.fill();
+      ctx.strokeStyle = bt ? A.mixHex(bt.color, '#2A0F1C', 0.25) : '#9A93A8'; ctx.lineWidth = 2; ctx.stroke();
       if (bt) ctx.drawImage(spr.mic[bt.id][1], fx + 14 - 12, fy + 14 - 12, 24, 24);
       else {
         ctx.strokeStyle = '#9A93A8'; ctx.lineWidth = 2.2; ctx.lineCap = 'round';
@@ -1055,9 +1162,10 @@
   }
 
   function drawGut() {
-    var g = L.gut, u = L.u, sim = st.sim, i, x;
-    var mucTop = L.epiTop - L.mucMax * sim.M;
+    var g = L.gut, u = L.u, sim = st.sim, i, x, E0 = L.epiTop, ox = st.ox;
+    var mucTop = E0 - L.mucMax * sim.M;
     var rad = L.land ? 0 : 20 * u;
+    var lumLow = A.mixHex('#F8DFDD', '#EBA5A9', ox);
     ctx.save();
     if (rad) { ctx.fillStyle = '#E7CD98'; ctx.fillRect(g.x, g.y, g.w, rad); }
     ctx.beginPath();
@@ -1066,94 +1174,132 @@
     ctx.lineTo(g.x + g.w, g.y + g.h); ctx.closePath();
     ctx.clip();
     ctx.translate(g.x, g.y);
-    var gr = ctx.createRadialGradient(g.w / 2, g.h * 0.5, 10, g.w / 2, g.h * 0.5, Math.max(g.w, g.h) * 0.8);
-    gr.addColorStop(0, '#35225A'); gr.addColorStop(1, '#150D24');
-    ctx.fillStyle = gr; ctx.fillRect(0, 0, g.w, g.h);
-    // out-of-focus glows, like microbes beyond the focal plane
-    for (i = 0; i < 7; i++) {
+
+    // Lumen: pale and oxygen-poor when the gut is healthy.
+    var lg = ctx.createLinearGradient(0, L.lumTop - 20 * u, 0, E0);
+    lg.addColorStop(0, '#FEF7F4'); lg.addColorStop(1, lumLow);
+    ctx.fillStyle = lg; ctx.fillRect(0, 0, g.w, E0 + 3);
+    if (ox > 0.04) {
+      // oxygen leaking up from the lining
+      var og = ctx.createLinearGradient(0, E0 - 130 * u, 0, E0);
+      og.addColorStop(0, 'rgba(206,60,74,0)'); og.addColorStop(1, 'rgba(206,60,74,' + (0.5 * ox) + ')');
+      ctx.fillStyle = og; ctx.fillRect(0, E0 - 130 * u, g.w, 130 * u + 2);
+    }
+    // soft shapes beyond the focal plane
+    for (i = 0; i < 6; i++) {
       var br = (40 + hash(i + 5) * 44) * u, span = g.w + br * 2;
       var bx = (hash(i + 3) * span + st.clock * (2 + hash(i) * 4) * u) % span - br;
-      var bokY = L.lumTop + hash(i + 11) * (L.epiTop - L.lumTop);
-      ctx.globalAlpha = 0.10 + 0.04 * Math.sin(st.clock * 0.5 + i * 1.7);
+      var bokY = L.lumTop + hash(i + 11) * (E0 - L.lumTop - 30 * u);
+      ctx.globalAlpha = 0.09;
       ctx.drawImage(spr.bokeh[TAXA[(i * 3) % TAXA.length].id], bx - br, bokY - br, br * 2, br * 2);
     }
     ctx.globalAlpha = 1;
-    // drifting specks
-    ctx.fillStyle = 'rgba(255,255,255,0.10)';
-    for (i = 0; i < 26; i++) {
+    ctx.fillStyle = 'rgba(122,40,52,0.10)';
+    for (i = 0; i < 22; i++) {
       var sx = (hash(i) * g.w + st.clock * (3 + hash(i + 40) * 5)) % g.w;
-      var sy = L.lumTop + hash(i + 20) * (L.epiTop - L.lumTop) + Math.sin(st.clock * 0.6 + i) * 5;
+      var sy = L.lumTop + hash(i + 20) * (E0 - L.lumTop) + Math.sin(st.clock * 0.6 + i) * 5;
       ctx.beginPath(); ctx.arc(sx, sy, (0.6 + hash(i + 60) * 1.4) * u, 0, TAU); ctx.fill();
     }
-    // food bits
+
+    // Gut wall: deep red, oxygen-rich tissue with a blood vessel.
+    var tg = ctx.createLinearGradient(0, E0, 0, g.h);
+    tg.addColorStop(0, '#AB4553'); tg.addColorStop(1, '#6A1A27');
+    ctx.fillStyle = tg; ctx.fillRect(0, E0 + 2, g.w, g.h - E0);
+    drawVessel();
+    // oxygen on its way to the lining
+    for (i = 0; i < st.o2.length; i++) {
+      var o = st.o2[i];
+      if (o.leak) continue;
+      ctx.beginPath(); ctx.arc(o.x, o.y, 2.3 * u, 0, TAU); ctx.fillStyle = '#FFE7E3'; ctx.fill();
+      ctx.strokeStyle = 'rgba(70,14,24,0.7)'; ctx.lineWidth = 0.8; ctx.stroke();
+    }
+    // crypts open into the lumen
+    L.crypts.forEach(function (c) {
+      A.rr(ctx, c.lumen.x, c.lumen.y, c.lumen.w, c.lumen.h, c.lumen.w / 2);
+      ctx.fillStyle = lumLow; ctx.fill();
+    });
+
+    // food bits, with a dark edge so pale ones show
     for (i = 0; i < st.bits.length; i++) {
       var b = st.bits[i];
-      ctx.save(); ctx.globalAlpha = clamp(b.life / 0.8, 0, 1) * 0.95;
+      ctx.save(); ctx.globalAlpha = clamp(b.life / 0.8, 0, 1);
       ctx.translate(b.x, b.y); ctx.rotate(b.rot);
+      A.bit(ctx, b.k, '#5A1F2C', b.s * u * 1.5);
       A.bit(ctx, b.k, NUT[b.k].color, b.s * u * 1.15);
       ctx.restore();
     }
-    // a ripple where food enters
     for (i = 0; i < st.ripples.length; i++) {
       var rp = st.ripples[i], rk = rp.t / 0.6, re = 1 - (1 - rk) * (1 - rk);
       ctx.beginPath(); ctx.arc(rp.x, rp.y, (10 + 64 * re) * u, 0, TAU);
-      ctx.strokeStyle = A.rgba(rp.col, 0.6 * (1 - rk)); ctx.lineWidth = 2.5 * u * (1 - rk) + 0.5; ctx.stroke();
+      ctx.strokeStyle = 'rgba(122,40,52,' + (0.45 * (1 - rk)) + ')'; ctx.lineWidth = 2.5 * u * (1 - rk) + 0.5; ctx.stroke();
     }
-    // butyrate
+    // butyrate on its way down to the lining
     for (i = 0; i < st.buty.length; i++) {
       var by = st.buty[i];
-      ctx.fillStyle = 'rgba(255,214,107,0.28)'; ctx.beginPath(); ctx.arc(by.x, by.y, 4.6 * u, 0, TAU); ctx.fill();
-      ctx.fillStyle = '#FFE08A'; ctx.beginPath(); ctx.arc(by.x, by.y, 2 * u, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.arc(by.x, by.y, 2.6 * u, 0, TAU); ctx.fillStyle = '#F6B81C'; ctx.fill();
+      ctx.strokeStyle = '#8A5200'; ctx.lineWidth = 1; ctx.stroke();
     }
-    // microbes
     drawAgents(false);
     ctx.setTransform(DPR, 0, 0, DPR, DPR * g.x, DPR * g.y);
 
-    // mucus
+    // Mucus: a gel that keeps microbes off the lining. It also fills the crypts.
     var rag = sim.starve * 3.2 * u;
-    ctx.beginPath(); ctx.moveTo(0, L.epiTop + 2);
-    for (x = 0; x <= g.w + 8; x += 8) {
-      ctx.lineTo(x, mucTop + Math.sin(x * 0.045 + st.clock * 1.1) * 2 * u + Math.sin(x * 0.33 + st.clock * 2.3) * rag);
+    function mucEdge(start) {
+      for (x = 0; x <= g.w + 8; x += 8) {
+        var my = mucTop + Math.sin(x * 0.045 + st.clock * 1.1) * 2 * u + Math.sin(x * 0.33 + st.clock * 2.3) * rag;
+        if (x === 0 && start) ctx.moveTo(x, my); else ctx.lineTo(x, my);
+      }
     }
-    ctx.lineTo(g.w + 8, L.epiTop + 2); ctx.closePath();
-    var mg = ctx.createLinearGradient(0, mucTop, 0, L.epiTop);
-    mg.addColorStop(0, 'rgba(120,235,215,0.20)'); mg.addColorStop(1, 'rgba(165,250,235,0.50)');
-    ctx.fillStyle = mg; ctx.fill();
-    ctx.beginPath();
-    for (x = 0; x <= g.w + 8; x += 8) {
-      ctx.lineTo(x, mucTop + Math.sin(x * 0.045 + st.clock * 1.1) * 2 * u + Math.sin(x * 0.33 + st.clock * 2.3) * rag);
-    }
-    ctx.strokeStyle = 'rgba(190,255,245,0.75)'; ctx.lineWidth = 1.5 * u; ctx.stroke();
-    var thin = sim.M < 0.42;
-    ctx.font = font(700, 11.5 * u); ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
-    ctx.fillStyle = thin ? 'rgba(255,150,140,' + (0.7 + 0.3 * Math.sin(st.clock * 7)) + ')' : 'rgba(225,255,250,0.85)';
-    ctx.fillText(thin ? 'mucus barrier is thin' : 'mucus barrier', g.w - 8 * u, Math.min(L.epiTop - 7 * u, mucTop + Math.max(8 * u, (L.epiTop - mucTop) / 2)));
-
+    ctx.beginPath(); ctx.moveTo(0, E0 + 2); mucEdge(false); ctx.lineTo(g.w + 8, E0 + 2); ctx.closePath();
+    ctx.fillStyle = 'rgba(120,190,208,0.44)'; ctx.fill();
+    ctx.beginPath(); mucEdge(true);
+    ctx.strokeStyle = 'rgba(52,128,150,0.85)'; ctx.lineWidth = 1.5 * u; ctx.stroke();
+    L.crypts.forEach(function (c) {
+      A.rr(ctx, c.lumen.x, c.lumen.y, c.lumen.w, c.lumen.h, c.lumen.w / 2);
+      ctx.fillStyle = 'rgba(120,190,208,' + (0.2 + 0.4 * sim.M) + ')'; ctx.fill();
+    });
     drawAgents(true);
     ctx.setTransform(DPR, 0, 0, DPR, DPR * g.x, DPR * g.y);
 
-    // gut lining
-    var cw = g.w / L.nCell, base = A.mixHex('#F58FB6', '#FF4B4B', sim.I);
-    for (i = 0; i < L.nCell; i++) {
-      var gl = Math.max(0, st.cellGlow[i] || 0);
-      var jit = sim.I > 0.45 ? Math.sin(st.clock * 22 + i * 2.1) * sim.I * 1.2 * u : 0;
-      A.rr(ctx, i * cw + 1, L.epiTop + jit, cw - 2, L.epiH + 12, 7 * u);
-      ctx.fillStyle = gl > 0 ? A.mixHex(base, '#FFE08A', gl * 0.75) : base; ctx.fill();
-      ctx.strokeStyle = 'rgba(40,16,50,0.5)'; ctx.lineWidth = 1; ctx.stroke();
-      ctx.fillStyle = '#5B7DFF';
-      ctx.beginPath(); ctx.ellipse(i * cw + cw / 2, L.epiTop + L.epiH * 0.62 + jit, 4.4 * u, 5 * u, 0, 0, TAU); ctx.fill();
+    drawCells();
+    // oxygen that got through
+    for (i = 0; i < st.o2.length; i++) {
+      var ol = st.o2[i];
+      if (!ol.leak) continue;
+      var oa = clamp(1 - ol.t / 2.4, 0, 1);
+      ctx.beginPath(); ctx.arc(ol.x, ol.y, 3.4 * u, 0, TAU); ctx.fillStyle = 'rgba(222,62,76,' + (0.85 * oa) + ')'; ctx.fill();
+      ctx.beginPath(); ctx.arc(ol.x - 1 * u, ol.y - 1 * u, 1.1 * u, 0, TAU); ctx.fillStyle = 'rgba(255,255,255,' + (0.8 * oa) + ')'; ctx.fill();
     }
-    if (sim.I > 0.08) {
-      var ig = ctx.createLinearGradient(0, L.epiTop - 90 * u, 0, g.h);
-      ig.addColorStop(0, 'rgba(255,60,60,0)'); ig.addColorStop(1, 'rgba(255,60,60,' + (sim.I * 0.42) + ')');
-      ctx.fillStyle = ig; ctx.fillRect(0, L.epiTop - 90 * u, g.w, 90 * u + L.epiH);
+    // "+1" where a cell has just divided
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+    for (i = 0; i < st.gfl.length; i++) {
+      var gf = st.gfl[i], gk = gf.t / 0.9;
+      ctx.globalAlpha = clamp((0.9 - gf.t) / 0.3, 0, 1);
+      ctx.font = fontD(900, 13 * u); ctx.lineWidth = 3 * u; ctx.strokeStyle = '#FFFFFF';
+      ctx.strokeText('+1', gf.x, gf.y - 18 * u * gk); ctx.fillStyle = A.mixHex(gf.col, '#2A0F1C', 0.35); ctx.fillText('+1', gf.x, gf.y - 18 * u * gk);
     }
-    ctx.font = font(800, 11.5 * u); ctx.textAlign = 'left'; ctx.fillStyle = 'rgba(40,16,50,0.82)';
-    ctx.fillText('gut lining', 8 * u, g.h - 8 * u);
+    ctx.globalAlpha = 1;
+
+    // labels
+    var thin = sim.M < 0.42;
+    ctx.font = font(800, 11.5 * u); ctx.textAlign = 'right';
+    ctx.fillStyle = thin ? 'rgba(190,40,50,' + (calm ? 1 : 0.7 + 0.3 * Math.sin(st.clock * 7)) + ')' : '#1F5D6C';
+    var mlab = thin ? 'mucus barrier is thin' : 'mucus barrier', mly = Math.min(E0 - 7 * u, mucTop + Math.max(8 * u, (E0 - mucTop) / 2));
+    ctx.lineJoin = 'round'; ctx.lineWidth = 3 * u; ctx.strokeStyle = 'rgba(255,250,248,0.85)';
+    ctx.strokeText(mlab, g.w - 8 * u, mly); ctx.fillText(mlab, g.w - 8 * u, mly);
+    if (ox > 0.5) {
+      ctx.textAlign = 'left'; ctx.fillStyle = 'rgba(176,28,42,' + (calm ? 1 : 0.7 + 0.3 * Math.sin(st.clock * 6)) + ')';
+      ctx.strokeText('oxygen leaking in', 8 * u, mucTop - 12 * u); ctx.fillText('oxygen leaking in', 8 * u, mucTop - 12 * u);
+    }
+    ctx.fillStyle = 'rgba(255,236,232,0.92)'; ctx.textAlign = 'left';
+    ctx.fillText('gut lining', 7 * u, E0 + L.cellH + 12 * u);
+    var lc = L.crypts[L.crypts.length - 1];
+    if (lc.x + lc.w / 2 + 17 * u + 36 * u < g.w) ctx.fillText('crypt', lc.x + lc.w / 2 + 21 * u, E0 + lc.d - 16 * u);
+    ctx.textAlign = 'center';
+    ctx.fillText('blood vessel', L.vessel.x, Math.min(g.h - 7 * u, L.vessel.y + L.vessel.ry + 11 * u));
 
     drawGutHeader();
     drawMsg();
-    // frame
     ctx.restore();
     // gold rim
     ctx.strokeStyle = '#FFC857'; ctx.lineWidth = 3; ctx.lineCap = 'round';
@@ -1169,16 +1315,75 @@
     ctx.stroke();
   }
 
+  // A blood vessel in cross-section: a ring of lining cells around the blood.
+  function drawVessel() {
+    var v = L.vessel, u = L.u, k = calm ? 1 : 1 + 0.03 * Math.sin(st.clock * 6.2), i;
+    var wall = Math.min(7 * u, v.ry * 0.42);
+    ctx.save(); ctx.translate(v.x, v.y); ctx.scale(k, k);
+    ctx.beginPath(); ctx.ellipse(0, 0, v.rx, v.ry, 0, 0, TAU); ctx.fillStyle = '#DC8F97'; ctx.fill();
+    ctx.strokeStyle = '#3F0D15'; ctx.lineWidth = 1.3; ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(0, 0, v.rx - wall, v.ry - wall, 0, 0, TAU); ctx.fillStyle = '#56101B'; ctx.fill(); ctx.stroke();
+    for (i = 0; i < 7; i++) {
+      var a = i * TAU / 7 + 0.35, ca = Math.cos(a), sa = Math.sin(a);
+      ctx.beginPath(); ctx.moveTo(ca * (v.rx - wall), sa * (v.ry - wall)); ctx.lineTo(ca * v.rx, sa * v.ry); ctx.stroke();
+      if (i % 2 === 0) {
+        var am = a + TAU / 14;
+        ctx.beginPath(); ctx.ellipse(Math.cos(am) * (v.rx - wall / 2), Math.sin(am) * (v.ry - wall / 2), 2.4 * u, 1.5 * u, am + Math.PI / 2, 0, TAU);
+        ctx.fillStyle = '#1C0D12'; ctx.fill();
+      }
+    }
+    ctx.restore();
+    ctx.font = font(800, 11 * u); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#FFE7E3';
+    ctx.fillText('O₂', v.x, v.y + 0.5);
+  }
+
+  // The lining cells. Pale pink when healthy. Deep red when they lose their butyrate.
+  function drawCells() {
+    var u = L.u, sim = st.sim, i, b, dys = clamp(st.ox * 0.85 + sim.I * 0.4, 0, 1);
+    var cols = { C: A.mixHex('#F6CDD1', '#C44C59', dys), GC: A.mixHex('#FBE7E5', '#D4727B', dys), TA: A.mixHex('#EAAFB6', '#B4414E', dys), SC: A.mixHex('#DD8D97', '#A23240', dys) };
+    for (i = 0; i < L.cells.length; i++) {
+      var c = L.cells[i], gl = Math.max(0, st.cellGlow[i] || 0);
+      var fill = gl > 0 ? A.mixHex(cols[c.type], '#FFD257', gl * 0.85) : cols[c.type];
+      A.rr(ctx, c.x + 0.6, c.y + 0.6, c.w - 1.2, c.h - 1.2, 5 * u);
+      ctx.fillStyle = fill; ctx.fill();
+      ctx.strokeStyle = '#4A121C'; ctx.lineWidth = 1.2; ctx.stroke();
+      var nx, ny, r = Math.min(4.3 * u, Math.min(c.w, c.h) * 0.25);
+      if (c.side === 'top') { nx = c.x + c.w / 2; ny = c.y + c.h * 0.66; }
+      else if (c.side === 'right') { nx = c.x + c.w * 0.34; ny = c.y + c.h / 2; }
+      else { nx = c.x + c.w * 0.66; ny = c.y + c.h / 2; }
+      if (c.type === 'C') {
+        // brush border: the absorbing face
+        ctx.fillStyle = fill;
+        if (c.side === 'top') for (b = c.x + 3.4 * u; b < c.x + c.w - 2.4 * u; b += 3.7 * u) { ctx.beginPath(); ctx.arc(b, c.y + 0.8, 1.6 * u, Math.PI, 0); ctx.fill(); ctx.stroke(); }
+        else if (c.side === 'right') for (b = c.y + 3.4 * u; b < c.y + c.h - 2 * u; b += 3.7 * u) { ctx.beginPath(); ctx.arc(c.x + c.w - 0.8, b, 1.6 * u, -Math.PI / 2, Math.PI / 2); ctx.fill(); ctx.stroke(); }
+        else for (b = c.y + 3.4 * u; b < c.y + c.h - 2 * u; b += 3.7 * u) { ctx.beginPath(); ctx.arc(c.x + 0.8, b, 1.6 * u, Math.PI / 2, Math.PI * 1.5); ctx.fill(); ctx.stroke(); }
+      } else if (c.type === 'GC') {
+        // goblet cell: packed with mucus granules
+        ctx.fillStyle = '#FFFFFF';
+        var gx = c.side === 'top' ? c.x + c.w / 2 : c.side === 'right' ? c.x + c.w * 0.72 : c.x + c.w * 0.28;
+        var gy = c.side === 'top' ? c.y + c.h * 0.27 : c.y + c.h / 2;
+        [[-2.6, -1.4], [0, -2.2], [2.6, -1.4], [-1.4, 1.2], [1.4, 1.2]].forEach(function (p) {
+          ctx.beginPath(); ctx.arc(gx + p[0] * u, gy + p[1] * u, 1.25 * u, 0, TAU); ctx.fill();
+          ctx.strokeStyle = 'rgba(74,18,28,0.55)'; ctx.lineWidth = 0.6; ctx.stroke();
+        });
+        ctx.strokeStyle = '#4A121C'; ctx.lineWidth = 1.2;
+      }
+      ctx.beginPath(); ctx.arc(nx, ny, r, 0, TAU); ctx.fillStyle = '#1C0D12'; ctx.fill();
+    }
+  }
+
   function drawAgents(inMucus) {
     var g = L.gut, sim = st.sim, size = 46 * L.mu, i;
     for (i = 0; i < st.agents.length; i++) {
       var ag = st.agents[i], mood = st.mood[ag.tax] || 0;
       if ((ag.tax === 'akk') !== inMucus) continue;
-      var k = easeOutBack(ag.born) * (1 + 0.28 * Math.max(0, ag.pulse)) * ag.sz;
+      var k = easeOutBack(ag.born) * (1 + 0.28 * Math.max(0, Math.min(1, ag.pulse))) * ag.sz;
       var al = sim.a[ag.tax] < QUIET ? 0.6 : 1;
       if (ag.dying) { k *= 1 - ag.dying / 1.1; al *= 1 - ag.dying / 1.1; }
-      var w = Math.sin(st.clock * 1.4 + ag.ph) * 0.3, c = Math.cos(w) * k, sn = Math.sin(w) * k;
-      ctx.setTransform(DPR * c, DPR * sn, -DPR * sn, DPR * c, DPR * (g.x + ag.x), DPR * (g.y + ag.y));
+      // a dividing cell stretches, then snaps back as the halves part
+      var st2 = ag.fis > 0 ? Math.sin(Math.PI * clamp(ag.fis, 0, 1)) : 0, kx = k * (1 + 0.42 * st2), ky = k * (1 - 0.16 * st2);
+      var w = Math.sin(st.clock * 1.4 + ag.ph) * 0.3, c = Math.cos(w), sn = Math.sin(w);
+      ctx.setTransform(DPR * c * kx, DPR * sn * kx, -DPR * sn * ky, DPR * c * ky, DPR * (g.x + ag.x), DPR * (g.y + ag.y));
       ctx.globalAlpha = al;
       ctx.drawImage(spr.mic[ag.tax][ag.dying ? 0 : mood + 1], -size / 2, -size / 2, size, size);
     }
@@ -1187,32 +1392,33 @@
 
   function drawGutHeader() {
     var g = L.gut, u = L.u, sim = st.sim, pad = L.pad, i;
-    var hg = ctx.createLinearGradient(0, 0, 0, L.lumTop + 10 * u);
-    hg.addColorStop(0, 'rgba(21,13,36,0.92)'); hg.addColorStop(0.85, 'rgba(21,13,36,0.8)'); hg.addColorStop(1, 'rgba(21,13,36,0)');
-    ctx.fillStyle = hg; ctx.fillRect(0, 0, g.w, L.lumTop + 10 * u);
+    var track = 'rgba(74,18,28,0.15)';
+    var hg = ctx.createLinearGradient(0, 0, 0, L.lumTop + 12 * u);
+    hg.addColorStop(0, 'rgba(255,251,248,0.97)'); hg.addColorStop(0.86, 'rgba(255,251,248,0.93)'); hg.addColorStop(1, 'rgba(255,251,248,0)');
+    ctx.fillStyle = hg; ctx.fillRect(0, 0, g.w, L.lumTop + 12 * u);
     ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
-    ctx.font = fontD(800, 13 * u); ctx.fillStyle = '#FFD86B';
+    ctx.font = fontD(800, 13 * u); ctx.fillStyle = '#8A2231';
     ctx.fillText('Inside your gut', pad + 7 * u, 13 * u);
-    ctx.textAlign = 'right'; ctx.font = font(700, 12 * u);
-    ctx.fillStyle = sim.fed >= 7 ? '#8FF0DC' : sim.fed >= 5 ? '#E9DCFF' : '#FF9B8A';
+    ctx.textAlign = 'right'; ctx.font = font(800, 12 * u);
+    ctx.fillStyle = sim.fed >= 7 ? '#0F7F6C' : sim.fed >= 5 ? '#6A3A44' : '#C63A33';
     ctx.fillText(sim.fed + ' of ' + TAXA.length + ' groups fed', g.w - pad - 7 * u, 13 * u);
 
     var cw = (g.w - pad * 2) / 4, ic = 19 * u;
     for (i = 0; i < TAXA.length; i++) {
       var t = TAXA[i], col = i % 4, row = (i / 4) | 0;
       var x = pad + col * cw, y = L.legY + row * L.rowH, a = sim.a[t.id], q = a < QUIET;
-      ctx.globalAlpha = q ? 0.45 : 1;
+      ctx.globalAlpha = q ? 0.5 : 1;
       ctx.drawImage(spr.mic[t.id][1], x - 1 * u, y + (L.rowH - ic) / 2 - 1 * u, ic, ic);
       var nx = x + ic + 1 * u, nw = cw - ic - 5 * u, bwid = nw - 11 * u;
-      ctx.textAlign = 'left'; ctx.fillStyle = '#F4EEFF';
+      ctx.textAlign = 'left'; ctx.fillStyle = '#33151C';
       fitFont(t.short, nw, 800, 12 * u, 10.5);
       ctx.fillText(t.short, nx, y + 7 * u);
-      ctx.fillStyle = 'rgba(255,255,255,0.14)'; A.rr(ctx, nx, y + 14.5 * u, bwid, 4.6 * u, 2.3 * u); ctx.fill();
+      ctx.fillStyle = track; A.rr(ctx, nx, y + 14.5 * u, bwid, 4.6 * u, 2.3 * u); ctx.fill();
       ctx.fillStyle = t.color; A.rr(ctx, nx, y + 14.5 * u, Math.max(4.6 * u, bwid * clamp(a / 1.05, 0, 1)), 4.6 * u, 2.3 * u); ctx.fill();
-      if (t.id !== 'bilophila') { ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.fillRect(nx + bwid * FED / 1.05 - 0.75, y + 13 * u, 1.5, 7.6 * u); }
+      if (t.id !== 'bilophila') { ctx.fillStyle = 'rgba(51,21,28,0.8)'; ctx.fillRect(nx + bwid * FED / 1.05 - 0.75, y + 13 * u, 1.5, 7.6 * u); }
       ctx.globalAlpha = 1;
       if (st.goal && !st.goal.done && st.goal.group === t.id) {
-        A.rr(ctx, x - 3 * u, y - 0.5 * u, cw - 1 * u, L.rowH - 1 * u, 6 * u); ctx.strokeStyle = '#FFD86B'; ctx.lineWidth = 2; ctx.stroke();
+        A.rr(ctx, x - 3 * u, y - 0.5 * u, cw - 1 * u, L.rowH - 1 * u, 6 * u); ctx.strokeStyle = '#E39A00'; ctx.lineWidth = 2.2; ctx.stroke();
       }
       if (t.id !== 'bilophila' && a < FED && st.mode !== 'title') {
         // a hungry group asks for food
@@ -1222,18 +1428,18 @@
       if (st.trend[t.id]) {
         var up = st.trend[t.id] > 0, ax = x + cw - 9 * u, ay = y + 16.8 * u, d = up ? -1 : 1;
         ctx.beginPath(); ctx.moveTo(ax, ay + d * 3.4 * u); ctx.lineTo(ax - 3.4 * u, ay - d * 2.6 * u); ctx.lineTo(ax + 3.4 * u, ay - d * 2.6 * u); ctx.closePath();
-        ctx.fillStyle = up ? '#5BF0A5' : '#FF7A6B'; ctx.fill();
+        ctx.fillStyle = up ? '#12A36B' : '#D9453F'; ctx.fill();
       }
     }
-    var gs = [['Diversity', sim.div, '#3ED6B5'], ['Butyrate', sim.B, '#FFD23F'], ['Mucus', sim.M, '#8FE9F0']];
+    var gs = [['Diversity', sim.div, '#19A796'], ['Butyrate', sim.B, '#F2B21F'], ['Mucus', sim.M, '#5FB8CC']];
     var gw = (g.w - pad * 2) / 3;
     for (i = 0; i < 3; i++) {
       var gx = pad + i * gw, gy = L.gaugeY + 8 * u, v = gs[i][1];
-      ctx.textAlign = 'left'; ctx.font = font(700, 12 * u); ctx.fillStyle = '#DDD2F5';
+      ctx.textAlign = 'left'; ctx.font = font(800, 12 * u); ctx.fillStyle = '#6A3A44';
       ctx.fillText(gs[i][0], gx + 2 * u, gy);
       var lw = ctx.measureText(gs[i][0]).width + 8 * u, bw = gw - lw - 10 * u;
-      ctx.fillStyle = 'rgba(255,255,255,0.14)'; A.rr(ctx, gx + lw, gy - 3.5 * u, bw, 7 * u, 3.5 * u); ctx.fill();
-      ctx.fillStyle = v < 0.3 ? '#FF7A6B' : gs[i][2];
+      ctx.fillStyle = track; A.rr(ctx, gx + lw, gy - 3.5 * u, bw, 7 * u, 3.5 * u); ctx.fill();
+      ctx.fillStyle = v < 0.3 ? '#D9453F' : gs[i][2];
       A.rr(ctx, gx + lw, gy - 3.5 * u, Math.max(7 * u, bw * v), 7 * u, 3.5 * u); ctx.fill();
     }
   }
@@ -1365,18 +1571,21 @@
     if (step.taxa && step.taxa.length && (!les.food || les.arrived)) {
       var cw = (g.w - L.pad * 2) / 4;
       step.taxa.forEach(function (id) {
-        var T = S.TAXON_BY_ID[id], n = 0, first = null, idx = TAXA.indexOf(T);
+        var T = S.TAXON_BY_ID[id], n = 0, first = null, firstD = 0, idx = TAXA.indexOf(T);
         for (i = 0; i < st.agents.length; i++) {
           var ag = st.agents[i];
           if (ag.tax !== id || ag.dying) continue;
-          n++; if (!first) first = ag;
-          ctx.beginPath(); ctx.arc(ag.x, ag.y, (17 + 2 * Math.sin(st.clock * 6 + ag.ph)) * u, 0, TAU);
+          n++;
+          var cd = Math.abs(ag.x - g.w / 2) + Math.abs(ag.y - (L.lumTop + L.epiTop) / 2) * 1.5;
+          if (!first || cd < firstD) { first = ag; firstD = cd; }
+          ctx.beginPath(); ctx.arc(ag.x, ag.y, (16 + 2 * Math.sin(st.clock * 6 + ag.ph)) * u, 0, TAU);
           ctx.strokeStyle = T.color; ctx.lineWidth = 2 * u; ctx.stroke();
         }
         A.rr(ctx, L.pad + (idx % 4) * cw - 3 * u, L.legY + ((idx / 4) | 0) * L.rowH - 1 * u, cw, L.rowH, 6 * u);
         ctx.strokeStyle = T.color; ctx.lineWidth = 2.5; ctx.stroke();
         if (first) {
-          var label = T.name + '  ×' + n;
+          var n0 = les.n0 && les.n0[id];
+          var label = n0 != null && n !== n0 ? T.name + '  ' + n0 + ' → ' + n : T.name + '  ×' + n;
           ctx.font = font(800, 12 * u);
           var lw = ctx.measureText(label).width + 16 * u;
           var lx = clamp(first.x, lw / 2 + 4, g.w - lw / 2 - 4), ly = Math.max(L.lumTop + 14 * u, first.y - 28 * u);
@@ -1388,7 +1597,9 @@
     }
     if (step.mark) {
       var mucTop = L.epiTop - L.mucMax * st.sim.M, y0 = step.mark === 'mucus' ? mucTop - 9 * u : L.epiTop - 5 * u;
-      A.rr(ctx, 4 * u, y0, g.w - 8 * u, g.h - y0 - 3 * u, 8 * u);
+      var mh = step.mark === 'mucus' ? L.epiTop + L.cellH + 5 * u - y0 : g.h - y0 - 3 * u;
+      A.rr(ctx, 4 * u, y0, g.w - 8 * u, mh, 8 * u);
+      ctx.strokeStyle = '#3A0E17'; ctx.lineWidth = 5; ctx.stroke();
       ctx.setLineDash([7 * u, 5 * u]); ctx.lineDashOffset = -st.clock * 24;
       ctx.strokeStyle = '#FFD86B'; ctx.lineWidth = 2.5; ctx.stroke(); ctx.setLineDash([]);
     }

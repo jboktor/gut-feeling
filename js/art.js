@@ -226,26 +226,23 @@
     c.stroke();
   }
 
-  function microbe(c, id, mood, color, glow) {
-    glow = glow || 1;
-    var col = mood < 0 ? mixHex(color, '#8d86a0', 0.5) : color;
-    var edge = mixHex(col, '#1b1030', 0.45);
-    var hi = mixHex(col, '#ffffff', 0.55);
+  // Flat fills with a dark outline, like a textbook figure. They read on a pale lumen.
+  function microbe(c, id, mood, color) {
+    var col = mood < 0 ? mixHex(color, '#BDB0B6', 0.55) : color;
+    var edge = mixHex(col, '#2A0F1C', 0.62);
+    var hi = mixHex(col, '#ffffff', 0.6);
     c.lineCap = 'round'; c.lineJoin = 'round';
-    c.shadowColor = rgba(col, mood < 0 ? 0.25 : mood > 0 ? 0.95 : 0.7);
-    c.shadowBlur = (mood > 0 ? 9 : 6) * glow;
     function thick(path, w) {
-      c.strokeStyle = edge; c.lineWidth = w + 2.2; path(); c.stroke();
-      c.shadowBlur = 0;
+      c.strokeStyle = edge; c.lineWidth = w + 3; path(); c.stroke();
       c.strokeStyle = col; c.lineWidth = w; path(); c.stroke();
     }
     function blob(path) {
-      path(); c.fillStyle = col; c.fill(); c.shadowBlur = 0;
-      c.strokeStyle = edge; c.lineWidth = 1.2; c.stroke();
+      path(); c.fillStyle = col; c.fill();
+      c.strokeStyle = edge; c.lineWidth = 1.5; c.stroke();
     }
     function gloss(x, y, rx, ry, rot) {
       c.save(); c.translate(x, y); c.rotate(rot || 0);
-      c.beginPath(); c.ellipse(0, 0, rx, ry, 0, 0, TAU); c.fillStyle = rgba(hi, 0.75); c.fill(); c.restore();
+      c.beginPath(); c.ellipse(0, 0, rx, ry, 0, 0, TAU); c.fillStyle = rgba(hi, 0.8); c.fill(); c.restore();
     }
     switch (id) {
       case 'bifido':
@@ -270,7 +267,7 @@
         face(c, 0, 0.5, mood, 1.05);
         break;
       case 'roseburia':
-        c.strokeStyle = rgba(col, 0.75); c.lineWidth = 1.1;
+        c.strokeStyle = edge; c.lineWidth = 1.2;
         c.beginPath(); c.moveTo(-11, 0); c.bezierCurveTo(-14, -3, -15, 3, -18, -1);
         c.moveTo(-11, 2); c.bezierCurveTo(-14, 6, -16, 1, -18, 5); c.stroke();
         thick(function () { c.beginPath(); c.moveTo(-10, 2); c.quadraticCurveTo(0, -7, 11, 2); }, 8.5);
@@ -289,7 +286,6 @@
         break;
       case 'lacto':
         blob(function () { rr(c, -15, -4.4, 14, 8.8, 4.4); });
-        c.shadowBlur = 0;
         blob(function () { rr(c, 0, -4.4, 15, 8.8, 4.4); });
         gloss(4, -2.3, 2.4, 0.8, 0);
         face(c, 7.5, 0.2, mood, 0.82);
@@ -300,7 +296,6 @@
         face(c, 1, -1.2, mood, 0.95);
         break;
     }
-    c.shadowBlur = 0;
   }
 
   /* ---------- food bits floating in the gut ---------- */

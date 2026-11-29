@@ -86,35 +86,35 @@
   ];
 
   var TAXA = [
-    { id: 'bifido', name: 'Bifidobacterium', short: 'Bifido', color: '#6EA8FF',
+    { id: 'bifido', name: 'Bifidobacterium', short: 'Bifido', color: '#4C8DF0',
       eats: ['fructan', 'starch'],
       role: 'Loves inulin. Makes acetate that feeds other microbes.',
       needs: 'inulin (onion, beans)' },
-    { id: 'bromii', name: 'Ruminococcus', short: 'Rumino', color: '#B08CFF',
+    { id: 'bromii', name: 'Ruminococcus', short: 'Rumino', color: '#9A72E8',
       eats: ['starch'],
       role: 'A keystone. It opens up resistant starch so others can share.',
       needs: 'resistant starch (banana, beans)' },
-    { id: 'bacteroides', name: 'Bacteroides', short: 'Bacteroides', color: '#3ED6B5',
+    { id: 'bacteroides', name: 'Bacteroides', short: 'Bacteroides', color: '#19A796',
       eats: ['pectin', 'glucan', 'fructan'],
       role: 'Generalists with a huge fiber toolkit. With no fiber, they eat mucus.',
       needs: 'mixed fibers (broccoli)' },
-    { id: 'roseburia', name: 'Roseburia', short: 'Roseburia', color: '#FF9A6B',
+    { id: 'roseburia', name: 'Roseburia', short: 'Roseburia', color: '#4CAF6A',
       eats: ['glucan', 'starch'],
       role: 'Turns beta-glucan and starch leftovers into butyrate.',
       needs: 'beta-glucan (oats)' },
-    { id: 'faecali', name: 'Faecalibacterium', short: 'Faecali', color: '#FFD23F',
+    { id: 'faecali', name: 'Faecalibacterium', short: 'Faecali', color: '#F2B21F',
       eats: ['pectin'],
       role: 'A top butyrate maker. Often low when the gut is inflamed.',
       needs: 'pectin (apple)' },
-    { id: 'akk', name: 'Akkermansia', short: 'Akkermansia', color: '#FF7FB0',
+    { id: 'akk', name: 'Akkermansia', short: 'Akkermansia', color: '#F06CA0',
       eats: ['poly'],
       role: 'Lives in the mucus layer and helps keep it in shape.',
       needs: 'polyphenols (berries)' },
-    { id: 'lacto', name: 'Lactobacillus', short: 'Lacto', color: '#C6F25C',
+    { id: 'lacto', name: 'Lactobacillus', short: 'Lacto', color: '#9CCB3B',
       eats: [],
       role: 'Arrives with fermented foods. Mostly passes through.',
       needs: 'fermented foods (yogurt, kimchi)' },
-    { id: 'bilophila', name: 'Bilophila', short: 'Bilophila', color: '#C77DFF',
+    { id: 'bilophila', name: 'Bilophila', short: 'Bilophila', color: '#F2743A',
       eats: ['fat'],
       role: 'A normal resident that blooms on bile, which fat brings.',
       needs: 'nothing extra' }
@@ -146,6 +146,7 @@
       starve: 0, // 1 = no fiber at all for the microbes
       hunger: 0, // 1 = the runner's own stomach is empty. Set by the game.
       stuffed: 0, // 1 = the runner ate far past full. Set by the game.
+      ox: 0,     // oxygen leaking from the gut lining into the gut, 0 to 1
       H: 70, Ht: 70,
       pending: []
     };
@@ -246,6 +247,10 @@
       var It = clamp(0.95 * Math.max(0, 0.62 - s.M) + 0.7 * Math.max(0, s.a.bilophila - 0.3) +
         0.15 * sat(s.pools.sugar, 1) - 0.15 * s.B - 0.12 * sat(s.pools.live, 0.8), 0, 1);
       s.I = approach(s.I, It, dt, 7);
+      // The lining burns butyrate with oxygen, which keeps the gut oxygen-poor.
+      // With little butyrate, or with inflammation, oxygen leaks into the gut
+      // (Byndloss 2017, Litvak 2018). Oxygen-sensitive groups then struggle.
+      s.ox = approach(s.ox, clamp(1.15 - 1.5 * s.B + 0.6 * s.I, 0, 1), dt, 4);
 
       indices();
       s.Ht = healthTarget();

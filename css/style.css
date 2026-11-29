@@ -153,7 +153,7 @@ p { margin: 0 0 10px; font-size: 15px; line-height: 1.45; }
 .mascots { position: absolute; left: 0; right: 0; top: -30px; height: 0; pointer-events: none; }
 .mascots img {
   position: absolute; width: 58px; height: 58px; top: 0;
-  background: #24173A; border-radius: 50%; border: 3px solid var(--gold);
+  background: #FDEDEA; border-radius: 50%; border: 3px solid var(--gold);
   box-shadow: 0 6px 14px rgba(0, 0, 0, 0.3);
   animation: bobble 3.2s ease-in-out infinite alternate;
 }
