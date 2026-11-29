@@ -4,24 +4,36 @@
   var S = window.GutSim, A = window.GutArt;
   var FOODS = S.FOODS, TAXA = S.TAXA, NUT = S.NUTRIENTS, QUIET = S.QUIET;
   var clamp = A.clamp, TAU = Math.PI * 2;
-  var FONT = 'ui-rounded, "SF Pro Rounded", "Nunito", "Segoe UI", system-ui, -apple-system, sans-serif';
+  var FONT = '"Nunito", ui-rounded, "SF Pro Rounded", "Segoe UI", system-ui, -apple-system, sans-serif';
+  var FONT_D = '"Grandstander", ' + FONT;
 
   var DAYS = 7, DAY_LEN = 11, RUN_LEN = DAYS * DAY_LEN;
   var GROUND = 40, CHAR_X = 66, GRAV = 1500, JUMP_V = 545;
   var LOW_Y = 19, HIGH_Y = 96, FOOD_R = 13;
   var PER = 10; // microbes drawn per unit of abundance
   var HINTS = ['Tap to jump and grab it', 'Jump over food to skip it', 'High or low? You choose'];
+  var HINTS_T = ['Tap to jump and grab it', 'Stay on the ground to eat it', 'Jump over to skip it. Or eat it and see.', 'High or low? You choose'];
+  var SLOW = 0.55; // training mode runs the world in slow motion
 
   var cv = document.getElementById('game'), ctx = cv.getContext('2d');
   var W = 0, H = 0, DPR = 1, L = null, st = null, paused = false;
   function $(id) { return document.getElementById(id); }
-  function font(w, px) { return w + ' ' + px.toFixed(1) + 'px ' + FONT; }
+  // No game text goes below 10.5px, whatever the screen size.
+  function font(w, px) { return w + ' ' + Math.max(10.5, px).toFixed(1) + 'px ' + FONT; }
+  function fontD(w, px) { return w + ' ' + Math.max(11, px).toFixed(1) + 'px ' + FONT_D; }
+  var calm = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  if (document.fonts && document.fonts.load) {
+    ['900 20px "Grandstander"', '800 20px "Grandstander"', '600 14px "Nunito"', '700 14px "Nunito"', '800 14px "Nunito"']
+      .forEach(function (f) { try { document.fonts.load(f); } catch (e) {} });
+  }
   function rnd(a, b) { return a + Math.random() * (b - a); }
   function easeOutBack(t) { var c = 1.70158; t = clamp(t, 0, 1) - 1; return 1 + (c + 1) * t * t * t + c * t * t; }
 
   /* ---------------- sound ---------------- */
   var AC = null, muted = false;
   try { muted = localStorage.getItem('gf_mute') === '1'; } catch (e) {}
+  var training = true;
+  try { training = localStorage.getItem('gf_train') !== '0'; } catch (e) {}
   function audioOn() {
     if (AC) { if (AC.state === 'suspended') AC.resume(); return; }
     var C = window.AudioContext || window.webkitAudioContext;
@@ -41,6 +53,7 @@
     good: function () { tone(660, 680, 0.1, 'triangle', 0.14); tone(990, 1000, 0.16, 'triangle', 0.12, 0.08); },
     live: function () { tone(520, 540, 0.1, 'triangle', 0.13); tone(780, 800, 0.1, 'triangle', 0.11, 0.07); tone(1040, 1050, 0.14, 'triangle', 0.1, 0.14); },
     junk: function () { tone(210, 120, 0.2, 'square', 0.06); },
+    lesson: function () { tone(700, 720, 0.09, 'sine', 0.08); tone(930, 940, 0.14, 'sine', 0.07, 0.08); },
     day: function () { tone(523, 523, 0.12, 'sine', 0.08); tone(659, 659, 0.12, 'sine', 0.08, 0.1); tone(784, 784, 0.2, 'sine', 0.08, 0.2); },
     end: function () { [523, 659, 784, 1047].forEach(function (f, i) { tone(f, f, 0.22, 'triangle', 0.1, i * 0.12); }); }
   };
@@ -84,24 +97,30 @@
     }
   }
 
-  var spr = { food: {}, mic: {} };
+  var spr = { food: {}, mic: {}, bokeh: {} };
   function buildSprites() {
     FOODS.forEach(function (f) {
       spr.food[f.id] = A.sprite(44, L.s * DPR, function (c) { A.food[f.id](c); });
     });
+    spr.bokeh = {};
     TAXA.forEach(function (t) {
       spr.mic[t.id] = [-1, 0, 1].map(function (m) {
         return A.sprite(46, L.mu * DPR, function (c) { A.microbe(c, t.id, m, t.color, L.mu * DPR); });
       });
+      spr.bokeh[t.id] = A.sprite(64, 1, function (c) {
+        var gd = c.createRadialGradient(0, 0, 0, 0, 0, 32);
+        gd.addColorStop(0, A.rgba(t.color, 0.9)); gd.addColorStop(0.45, A.rgba(t.color, 0.45)); gd.addColorStop(1, A.rgba(t.color, 0));
+        c.fillStyle = gd; c.fillRect(-32, -32, 64, 64);
+      });
     });
   }
   var iconCache = {};
-  function iconURL(kind, id) {
-    var k = kind + id;
+  function iconURL(kind, id, mood) {
+    var k = kind + id + (mood || 0);
     if (!iconCache[k]) {
       iconCache[k] = (kind === 'food'
         ? A.sprite(44, 2.4, function (c) { A.food[id](c); })
-        : A.sprite(44, 2.4, function (c) { A.microbe(c, id, 0, S.TAXON_BY_ID[id].color, 2.4); })).toDataURL();
+        : A.sprite(44, 2.4, function (c) { A.microbe(c, id, mood || 0, S.TAXON_BY_ID[id].color, 2.4); })).toDataURL();
     }
     return iconCache[k];
   }
@@ -109,15 +128,17 @@
   /* ---------------- state ---------------- */
   function reset(mode) {
     st = {
-      mode: mode, t: 0, clock: st ? st.clock : 0, dist: st ? st.dist : 0, day: 1, speed: 116,
+      mode: mode, t: 0, clock: st ? st.clock : 0, dist: st ? st.dist : 0, day: 1, speed: 122, ts: training ? SLOW : 1,
       ch: { y: 0, vy: 0, ground: true, jumps: 0, phase: 0, blink: 0, blinkT: 2, squash: 0 },
       foods: [], pops: [], nextSpawn: 0, group: 0, bagP: [], bagJ: [],
       sim: S.createSim(), agents: [], bits: [], buty: [], butyAcc: 0, cellGlow: [], digest: [],
       msgs: [], msg: null, flags: {}, quiet: {}, lastQuiet: -99, mood: {}, trend: {}, cool: {}, told: {},
-      toast: null, banner: null, jumped: false, eaten: {}, hist: [], histT: 0, endT: 0, shownH: 0
+      toast: null, banner: null, jumped: false, eaten: {}, hist: [], histT: 0, endT: 0, shownH: 0,
+      lesson: null, lessonQ: [], lessonCool: 0, taught: {}, evTaught: {}, H0: 0, fx: [], ripples: []
     };
     st.nextSpawn = st.dist + 250;
     st.shownH = st.sim.H;
+    st.H0 = st.sim.H;
     TAXA.forEach(function (t) {
       st.quiet[t.id] = st.sim.a[t.id] < QUIET; st.cool[t.id] = 0; st.mood[t.id] = 0; st.trend[t.id] = 0;
       var n = Math.max(1, Math.round(st.sim.a[t.id] * PER));
@@ -170,19 +191,20 @@
   function pickJunk() { return fromBag(st.bagJ, JUNK); }
 
   function spawnGroup() {
-    var i = st.group++, g, x = st.nextSpawn, r = Math.random();
-    if (i === 0) g = [['broccoli', HIGH_Y]];
-    else if (i === 1) g = [['burger', LOW_Y]];
-    else if (i === 2) g = [['apple', HIGH_Y], ['fries', LOW_Y]];
-    else if (r < 0.5) {
-      var p = pickPlant(), q = Math.random() < 0.72 ? pickJunk() : pickPlant(p);
-      g = Math.random() < 0.5 ? [[p, HIGH_Y], [q, LOW_Y]] : [[q, HIGH_Y], [p, LOW_Y]];
-    } else if (r < 0.77) g = [[Math.random() < 0.5 ? pickPlant() : pickJunk(), LOW_Y]];
+    var i = st.group++, g, x = st.nextSpawn, r = Math.random(), p = clamp(st.t / RUN_LEN, 0, 1);
+    if (training && i < 4) g = [[['broccoli', HIGH_Y]], [['onion', LOW_Y]], [['burger', LOW_Y]], [['apple', HIGH_Y], ['fries', LOW_Y]]][i];
+    else if (!training && i < 3) g = [[['broccoli', HIGH_Y]], [['burger', LOW_Y]], [['apple', HIGH_Y], ['fries', LOW_Y]]][i];
+    else if (r < (training ? 0.3 : 0.5)) {
+      var a = pickPlant(), b = Math.random() < 0.72 ? pickJunk() : pickPlant(a);
+      // Later in the run, fiber takes more effort: plants sit high, junk sits in your path.
+      g = Math.random() < 0.5 + 0.3 * p ? [[a, HIGH_Y], [b, LOW_Y]] : [[b, HIGH_Y], [a, LOW_Y]];
+    } else if (r < (training ? 0.65 : 0.77)) g = [[Math.random() < 0.5 - 0.22 * p ? pickPlant() : pickJunk(), LOW_Y]];
     else g = [[Math.random() < 0.62 ? pickPlant() : pickJunk(), HIGH_Y]];
     g.forEach(function (it) {
       st.foods.push({ id: it[0], x: x, y: it[1], g: i, ph: Math.random() * TAU, eaten: false });
     });
-    st.nextSpawn += i < 3 ? 235 : rnd(172, 215);
+    if (training) st.nextSpawn += rnd(185, 225);
+    else st.nextSpawn += Math.max(150, (122 + 73 * p) * (i < 3 ? 1.9 : (1.55 - 0.5 * p) * rnd(0.9, 1.2)));
   }
 
   /* ---------------- messages ---------------- */
@@ -203,26 +225,131 @@
     if (!st.msg && st.msgs.length) st.msg = st.msgs.shift();
   }
 
+  /* ---------------- training lessons ---------------- */
+  function mainNutrient(food) {
+    var best = 0, main = null, k;
+    for (k in food.n) if (food.n[k] > best) { best = food.n[k]; main = k; }
+    return main;
+  }
+  function foodLesson(food, main) {
+    return { delay: 0.27, food: food, steps: [{
+      hole: 'gut', card: 'world', icon: food.id, title: food.name, chip: food.key, text: NUT[main].teach,
+      taxa: NUT[main].feeds, color: NUT[main].color, min: 1.7, cta: 'Tap to keep running'
+    }] };
+  }
+  function tourLesson() {
+    return { delay: 0.5, tour: true, steps: [
+      { hole: 'world', card: 'gut', title: 'This is you', min: 0.7,
+        text: 'You run for 7 days. Foods come your way. You choose what to eat.' },
+      { hole: 'gut', card: 'world', title: 'This is inside your gut', min: 0.7,
+        text: 'Zoomed in a few thousand times. Each shape is a group of microbes. The bars show how big each group is.' },
+      { hole: 'health', card: 'world', title: 'Your health follows your gut', min: 0.7,
+        text: 'It moves slowly. One snack changes little. A week of habits changes a lot.' },
+      { hole: 'world', card: 'gut', title: 'Tap to jump', min: 0.7, cta: 'Tap to start running',
+        text: 'Jump to grab a food up high, or to hop over one on the ground. Each new kind of food pauses the game so you can watch your gut.' }
+    ] };
+  }
+  // In training, a first-time event pauses the game and explains itself.
+  // Otherwise it shows as a short message in the gut view.
+  function tell(key, title, text, short, color, opts) {
+    if (training && st.mode === 'play' && !st.evTaught[key]) {
+      st.evTaught[key] = true;
+      var step = { hole: 'gut', card: 'world', title: title, text: text, color: color, taxa: [], min: 1.2, cta: 'Tap to keep running' }, k;
+      for (k in opts) step[k] = opts[k];
+      st.lessonQ.push({ delay: 0, steps: [step] });
+    } else if (short) say(short, color, 2);
+  }
+  function openLesson(les) {
+    les.i = 0; les.t = 0; les.arrived = false; les.simT = 0;
+    st.lesson = les;
+    sfx.lesson();
+  }
+  function closeLesson() {
+    var les = st.lesson;
+    if (!les) return;
+    if (les.food && !les.arrived) arrive(les.food, true);
+    st.lesson = null; st.lessonCool = 2.4;
+    if (les.tour) { st.banner = { text: 'Day 1', t: 0 }; sfx.day(); }
+  }
+  function advanceLesson() {
+    var les = st.lesson;
+    if (les.t < les.steps[les.i].min) return;
+    if (les.i < les.steps.length - 1) { les.i++; les.t = 0; sfx.lesson(); }
+    else closeLesson();
+  }
+  function updateLesson(dt) {
+    var les = st.lesson, live = false;
+    les.t += dt;
+    if (les.food) {
+      if (!les.arrived && les.t >= 0.55) { les.arrived = true; les.simT = 4; arrive(les.food, true); }
+      if (les.simT > 0) {
+        les.simT -= dt; st.sim.step(dt);
+        st.shownH += (st.sim.H - st.shownH) * Math.min(1, dt * 6);
+        live = true;
+      }
+    }
+    updateGut(dt, live);
+  }
+  function setTraining(v) {
+    training = !!v;
+    try { localStorage.setItem('gf_train', training ? '1' : '0'); } catch (e) {}
+    $('trainChk').checked = training;
+    $('startBtn').textContent = training ? 'Start training' : 'Start';
+    if (!training && st) {
+      closeLesson();
+      st.lessonQ.forEach(function (q) { if (q.food) st.digest.push({ food: q.food, t: 0.3 }); });
+      st.lessonQ = [];
+    }
+  }
+
   function milestones() {
     var sim = st.sim, f = st.flags, a = sim.a;
-    if (sim.M < 0.42 && !f.mucus) { f.mucus = true; say('No fiber for a while. Hungry microbes are eating your mucus barrier.', '#FF9B8A', 2); }
+    if (sim.M < 0.42 && !f.mucus) {
+      f.mucus = true;
+      tell('mucus', 'Your mucus barrier is thin', 'You went a while without fiber. Hungry microbes are eating the mucus that shields your gut lining.',
+        'No fiber for a while. Hungry microbes are eating your mucus barrier.', '#FF9B8A', { mark: 'mucus', taxa: ['bacteroides'] });
+    }
     if (sim.M > 0.66 && f.mucus) { f.mucus = false; say('Fiber is back. Your mucus barrier is rebuilding.', '#8FF0DC', 2); }
-    if (sim.I > 0.5 && !f.inf) { f.inf = true; say('Microbes are reaching the gut lining. It is inflamed.', '#FF8A8A', 2); }
+    if (sim.I > 0.5 && !f.inf) {
+      f.inf = true;
+      tell('inf', 'Your gut lining is inflamed', 'With the barrier thin, microbes touch the lining. Your immune system fights back, and your health drops.',
+        'Microbes are reaching the gut lining. It is inflamed.', '#FF8A8A', { mark: 'lining' });
+    }
     if (sim.I < 0.2) f.inf = false;
-    if (a.bilophila > 0.72 && !f.bil) { f.bil = true; say('Bilophila is blooming on bile from all that fat.', '#D9A6FF', 2); }
+    if (a.bilophila > 0.72 && !f.bil) {
+      f.bil = true;
+      tell('bil', 'Bilophila is taking over', 'It thrives on the bile that fatty food brings. When one group takes over, diversity falls.',
+        'Bilophila is blooming on bile from all that fat.', '#D9A6FF', { taxa: ['bilophila'] });
+    }
     if (a.bilophila < 0.4) f.bil = false;
-    if (sim.B > 0.72 && !f.but) { f.but = true; say('Butyrate is flowing. It fuels your gut lining.', '#FFD86B', 2); }
+    if (sim.B > 0.72 && !f.but) {
+      f.but = true;
+      tell('but', 'Butyrate is flowing', 'See the gold dots? Microbes make butyrate from fiber. It is the main fuel for your gut lining.',
+        'Butyrate is flowing. It fuels your gut lining.', '#FFD86B', { taxa: ['faecali', 'roseburia'], mark: 'lining' });
+    }
     if (sim.B < 0.4) f.but = false;
-    if (sim.rich === TAXA.length && sim.D > 0.88 && !f.rich && st.t > 14) { f.rich = true; say('All 8 groups are active. That is a diverse gut.', '#8FF0DC', 2); }
+    if (sim.rich === TAXA.length && sim.D > 0.88 && !f.rich && st.t > 14) {
+      f.rich = true;
+      tell('rich', 'All 8 groups are active', 'Different fibers feed different microbes. A varied plant diet keeps them all going. That is diversity.',
+        'All 8 groups are active. That is a diverse gut.', '#8FF0DC', {});
+    }
     if (sim.rich < TAXA.length - 1) f.rich = false;
     TAXA.forEach(function (t) {
       var q = a[t.id] < QUIET;
       if (q && !st.quiet[t.id] && t.id !== 'lacto' && t.id !== 'bilophila' && st.t - st.lastQuiet > 6) {
         st.lastQuiet = st.t;
-        say(t.name + ' went quiet. It needs ' + t.needs + '.', t.color, 2);
+        tell('quiet', t.name + ' went quiet', 'It ran out of its food. It needs ' + t.needs + '.',
+          t.name + ' went quiet. It needs ' + t.needs + '.', t.color, { taxa: [t.id] });
       }
       st.quiet[t.id] = q;
     });
+    if (training && !st.evTaught.health && Math.abs(sim.H - st.H0) > 7) {
+      var up = sim.H > st.H0;
+      tell('health', up ? 'Your health is rising' : 'Your health is dropping',
+        up ? 'Health follows your gut with a delay. Your microbes are well fed, so it climbs.'
+           : 'Health follows your gut with a delay. One snack did not do this. The pattern did.',
+        '', up ? '#5BF0A5' : '#FF8A7A', { hole: 'health' });
+    }
   }
 
   /* ---------------- update ---------------- */
@@ -234,20 +361,25 @@
   }
 
   function eat(f, sx) {
-    var food = S.FOOD_BY_ID[f.id];
+    var food = S.FOOD_BY_ID[f.id], main = mainNutrient(food);
     f.eaten = true;
     st.pops.push({ id: f.id, x: sx, y: f.y, t: 0 });
-    st.digest.push({ food: food, t: 1.0 });
+    st.fx.push({ x: sx, y: f.y, t: 0, col: food.kind === 'junk' ? '#FF8A7A' : food.kind === 'ferment' ? '#FFD86B' : '#5BF0A5' });
+    if (training && st.mode === 'play' && !st.taught[main]) {
+      st.taught[main] = true;
+      st.lessonQ.unshift(foodLesson(food, main));
+    } else st.digest.push({ food: food, t: 1.0 });
     st.eaten[f.id] = (st.eaten[f.id] || 0) + 1;
     st.toast = { food: food, t: 0 };
     if (food.kind === 'junk') sfx.junk(); else if (food.kind === 'ferment') sfx.live(); else sfx.good();
   }
 
-  function arrive(food) {
-    var g = L.gut, u = L.u, z = zone(), cx = rnd(0.25, 0.75) * g.w, k, i, main = null, best = 0;
-    st.sim.eat(food, 0);
+  function arrive(food, quiet) {
+    var g = L.gut, u = L.u, z = zone(), cx = rnd(0.25, 0.75) * g.w, k, i, main = mainNutrient(food);
+    // Training has about half as many foods per day, so each one counts for more.
+    st.sim.eat(food, 0, training ? 1.4 : 1);
+    st.ripples.push({ x: cx, y: L.lumTop + 4 * u, t: 0, col: NUT[main].color });
     for (k in food.n) {
-      if (food.n[k] > best) { best = food.n[k]; main = k; }
       var n = Math.round(food.n[k] * 7);
       for (i = 0; i < n; i++) {
         st.bits.push({
@@ -258,7 +390,7 @@
         });
       }
     }
-    if (!st.told[food.id] || (!st.msg && !st.msgs.length)) say(food.fact, NUT[main].color, 1);
+    if (!quiet && (!st.told[food.id] || (!st.msg && !st.msgs.length))) say(food.fact, NUT[main].color, 1);
     st.told[food.id] = true;
   }
 
@@ -275,19 +407,37 @@
       return;
     }
 
+    // A lesson freezes the run. The gut keeps moving.
+    if (st.lesson) { updateLesson(dt); return; }
+    if (st.lessonCool > 0) st.lessonCool -= dt;
+    if (st.lessonQ.length) {
+      if (st.mode !== 'play') {
+        st.lessonQ.forEach(function (q) { if (q.food) st.digest.push({ food: q.food, t: 0 }); });
+        st.lessonQ = [];
+      } else {
+        var q = st.lessonQ[0];
+        q.delay -= dt;
+        if (q.delay <= 0 && (q.tour || (ch.ground && (q.food || st.lessonCool <= 0)))) { st.lessonQ.shift(); openLesson(q); return; }
+      }
+    }
+
+    // Training slows the world. Full speed ramps up over the week.
+    st.ts += ((training ? SLOW : 1) - st.ts) * Math.min(1, dt * 2.5);
+    var wdt = dt * st.ts;
     st.t += dt;
     var day = Math.min(DAYS, Math.floor(st.t / DAY_LEN) + 1);
     if (day !== st.day && st.mode === 'play') { st.day = day; st.banner = { text: 'Day ' + day, t: 0 }; sfx.day(); }
-    st.speed = 116 + 5 * (st.day - 1);
-    st.dist += st.speed * dt;
-    ch.phase += dt * (9 + 3 * sim.H / 100);
+    var target = 122 + (training ? 0 : 73 * clamp(st.t / RUN_LEN, 0, 1));
+    st.speed += (target - st.speed) * Math.min(1, dt * 1.5);
+    st.dist += st.speed * wdt;
+    ch.phase += wdt * (9 + 3 * sim.H / 100) * Math.pow(st.speed / 122, 0.6);
     if (!ch.ground) {
-      ch.vy -= GRAV * dt; ch.y += ch.vy * dt;
+      ch.vy -= GRAV * wdt; ch.y += ch.vy * wdt;
       if (ch.y <= 0) { ch.y = 0; ch.vy = 0; ch.ground = true; ch.jumps = 0; ch.squash = 1; }
     }
     if (ch.squash > 0) ch.squash -= dt * 6;
 
-    if (st.t < RUN_LEN - 2.6) while (st.nextSpawn < st.dist + L.vw + 40) spawnGroup();
+    if (st.t < RUN_LEN - (training ? 4.5 : 2.6)) while (st.nextSpawn < st.dist + L.vw + 40) spawnGroup();
 
     for (i = st.foods.length - 1; i >= 0; i--) {
       var f = st.foods[i], sx = CHAR_X + f.x - st.dist;
@@ -403,6 +553,8 @@
       if (by.y >= L.epiTop + 2) { st.cellGlow[clamp(Math.floor(by.x / cw), 0, L.nCell - 1)] = 1; st.buty.splice(i, 1); }
     }
     for (i = 0; i < L.nCell; i++) if (st.cellGlow[i] > 0) st.cellGlow[i] -= dt * 1.6;
+    for (i = st.ripples.length - 1; i >= 0; i--) { st.ripples[i].t += dt; if (st.ripples[i].t > 0.6) st.ripples.splice(i, 1); }
+    for (i = st.fx.length - 1; i >= 0; i--) { st.fx[i].t += dt; if (st.fx[i].t > 0.3) st.fx.splice(i, 1); }
     updateMsgs(dt);
   }
 
@@ -497,12 +649,22 @@
 
     // foods
     for (i = 0; i < st.foods.length; i++) {
-      var f = st.foods[i], fx = CHAR_X + f.x - st.dist, fy = -GROUND - f.y + Math.sin(st.clock * 3 + f.ph) * 1.8;
+      var f = st.foods[i], fx = CHAR_X + f.x - st.dist, fy = -GROUND - f.y + (calm ? 0 : Math.sin(st.clock * 3 + f.ph) * 1.8);
       ctx.fillStyle = 'rgba(0,0,0,0.12)';
       ctx.beginPath(); ctx.ellipse(fx, -GROUND + 4, 10 - f.y * 0.04, 2.6, 0, 0, TAU); ctx.fill();
       ctx.fillStyle = 'rgba(255,255,255,0.55)'; ctx.beginPath(); ctx.arc(fx, fy, 19, 0, TAU); ctx.fill();
       ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = 1.4; ctx.stroke();
       ctx.drawImage(spr.food[f.id], fx - 22, fy - 22, 44, 44);
+    }
+    // a quick burst where a food was eaten
+    ctx.lineCap = 'round';
+    for (i = 0; i < st.fx.length; i++) {
+      var fxo = st.fx[i], fk = fxo.t / 0.3, fe = 1 - (1 - fk) * (1 - fk), fxx = fxo.x, fyy = -GROUND - fxo.y;
+      ctx.strokeStyle = fxo.col; ctx.lineWidth = 3 * (1 - fk) + 0.6;
+      for (var ray = 0; ray < 8; ray++) {
+        var an = ray * TAU / 8 + 0.3, r1 = 13 + 20 * fe, r2 = r1 + 8 * (1 - fk);
+        ctx.beginPath(); ctx.moveTo(fxx + Math.cos(an) * r1, fyy + Math.sin(an) * r1); ctx.lineTo(fxx + Math.cos(an) * r2, fyy + Math.sin(an) * r2); ctx.stroke();
+      }
     }
     // runner
     var cy = -GROUND - ch.y;
@@ -510,7 +672,7 @@
     ctx.beginPath(); ctx.ellipse(CHAR_X, -GROUND + 4, Math.max(5, 15 - ch.y * 0.07), 3.4, 0, 0, TAU); ctx.fill();
     ctx.save();
     ctx.translate(CHAR_X, cy);
-    if (ch.squash > 0) ctx.scale(1 + ch.squash * 0.1, 1 - ch.squash * 0.12);
+    if (ch.squash > 0 && !calm) ctx.scale(1 + ch.squash * 0.1, 1 - ch.squash * 0.12);
     A.runner(ctx, { phase: ch.phase, air: !ch.ground, vy: ch.vy, health: st.shownH / 100, blink: ch.blink > 0, t: st.clock });
     ctx.restore();
     // eaten food flies to the mouth
@@ -531,8 +693,8 @@
     if (L.land) { x1 = g.x; y1 = g.y + 12; x2 = g.x; y2 = g.y + g.h - 12; }
     else { x1 = g.x + 12; y1 = g.y; x2 = g.x + g.w - 12; y2 = g.y; }
     ctx.beginPath(); ctx.moveTo(le.x, le.y); ctx.lineTo(x1, y1); ctx.lineTo(x2, y2); ctx.closePath();
-    ctx.fillStyle = L.land ? 'rgba(255,255,255,0.06)' : 'rgba(255,255,255,0.10)'; ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.lineWidth = 1.2; ctx.setLineDash([5, 5]);
+    ctx.fillStyle = L.land ? 'rgba(255,255,255,0.03)' : 'rgba(255,255,255,0.05)'; ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.34)'; ctx.lineWidth = 1.2; ctx.setLineDash([5, 5]);
     ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(le.x, le.y); ctx.lineTo(x2, y2); ctx.stroke();
     ctx.setLineDash([]);
   }
@@ -554,19 +716,12 @@
 
   function drawHud() {
     var w = L.world, u = L.u, pad = 10 * u, sim = st.sim;
-    var playing = st.mode === 'play' || st.mode === 'ending';
-    var r = 15 * u, mx = w.x + w.w - pad - r, my = w.y + pad + r;
-    L.mute = { x: mx, y: my, r: r + 6 };
-    ctx.beginPath(); ctx.arc(mx, my, r, 0, TAU); ctx.fillStyle = 'rgba(27,18,48,0.55)'; ctx.fill();
-    ctx.fillStyle = '#FFFFFF'; ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = 1.7 * u; ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.moveTo(mx - 7 * u, my - 2.6 * u); ctx.lineTo(mx - 3.5 * u, my - 2.6 * u); ctx.lineTo(mx + 0.5 * u, my - 6 * u);
-    ctx.lineTo(mx + 0.5 * u, my + 6 * u); ctx.lineTo(mx - 3.5 * u, my + 2.6 * u); ctx.lineTo(mx - 7 * u, my + 2.6 * u); ctx.closePath(); ctx.fill();
-    if (muted) { ctx.beginPath(); ctx.moveTo(mx + 3 * u, my - 3 * u); ctx.lineTo(mx + 8 * u, my + 3 * u); ctx.moveTo(mx + 8 * u, my - 3 * u); ctx.lineTo(mx + 3 * u, my + 3 * u); ctx.stroke(); }
-    else { ctx.beginPath(); ctx.arc(mx + 1 * u, my, 4.5 * u, -0.9, 0.9); ctx.stroke(); ctx.beginPath(); ctx.arc(mx + 1 * u, my, 7.8 * u, -0.8, 0.8); ctx.stroke(); }
-    if (!playing) return;
+    if (st.mode !== 'play' && st.mode !== 'ending') return;
+    var r = 15 * u, mx = w.x + w.w - pad - r;
 
     // health
     var bh = 22 * u, bw = Math.min(w.w * 0.48, 220 * u), x = w.x + pad, y = w.y + pad + 4 * u, h = st.shownH;
+    L.healthRect = { x: x - 6 * u, y: y - 6 * u, w: bw + 58 * u, h: bh + 26 * u };
     pill(x, y, bw, bh, 'rgba(27,18,48,0.6)');
     var iw = (bw - bh - 4 * u) * clamp(h / 100, 0.04, 1);
     pill(x + bh, y + 3.5 * u, Math.max(iw, bh - 7 * u), bh - 7 * u, healthColor(h));
@@ -574,7 +729,7 @@
     A.rr(ctx, x + bh + 4 * u, y + 5.2 * u, Math.max(2, iw - 8 * u), 3 * u, 1.5 * u); ctx.fill();
     var beat = 1 + 0.08 * Math.sin(st.clock * (5 + (100 - h) * 0.06));
     heart(x + bh * 0.52, y + bh * 0.52, 7.2 * u * beat, '#FF5E7A');
-    ctx.font = font(800, 15 * u); ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+    ctx.font = fontD(800, 16 * u); ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
     ctx.lineWidth = 3.5 * u; ctx.strokeStyle = 'rgba(27,18,48,0.75)'; ctx.lineJoin = 'round';
     var tx = x + bw + 7 * u, ty = y + bh / 2 + 0.5;
     ctx.strokeText(Math.round(h), tx, ty); ctx.fillStyle = '#FFFFFF'; ctx.fillText(Math.round(h), tx, ty);
@@ -585,12 +740,12 @@
       ctx.strokeStyle = 'rgba(27,18,48,0.75)'; ctx.lineWidth = 2.5 * u; ctx.stroke();
       ctx.fillStyle = d > 0 ? '#5BF0A5' : '#FF7A6B'; ctx.fill();
     }
-    ctx.font = font(700, 10.5 * u); ctx.fillStyle = 'rgba(27,18,48,0.75)';
-    ctx.fillText('Health', x + bh, y + bh + 8 * u);
+    ctx.font = font(800, 11.5 * u); ctx.lineWidth = 3 * u; ctx.strokeStyle = 'rgba(27,18,48,0.7)';
+    ctx.strokeText('Health', x + bh, y + bh + 9 * u); ctx.fillStyle = '#FFFFFF'; ctx.fillText('Health', x + bh, y + bh + 9 * u);
 
     // day
     var label = 'Day ' + st.day + ' of ' + DAYS;
-    ctx.font = font(800, 13 * u);
+    ctx.font = fontD(800, 13 * u);
     var lw = ctx.measureText(label).width + 20 * u, lx = mx - r - 8 * u - lw;
     pill(lx, y, lw, bh, 'rgba(27,18,48,0.6)');
     ctx.fillStyle = '#FFFFFF'; ctx.textAlign = 'center'; ctx.fillText(label, lx + lw / 2, ty);
@@ -599,18 +754,18 @@
     ctx.fillStyle = '#FFD86B'; A.rr(ctx, lx + 8 * u, y + bh + 4 * u, Math.max(3, (lw - 16 * u) * prog), 3.5 * u, 2 * u); ctx.fill();
 
     // toast
-    if (st.toast) {
+    if (st.toast && !st.lesson) {
       var t = st.toast.t, sc = easeOutBack(t / 0.22), al = clamp((1.9 - t) / 0.3, 0, 1);
       var name = st.toast.food.name, key = st.toast.food.key;
-      ctx.font = font(800, 14 * u); var w1 = ctx.measureText(name).width;
+      ctx.font = fontD(800, 14.5 * u); var w1 = ctx.measureText(name).width;
       ctx.font = font(600, 12.5 * u); var w2 = ctx.measureText(key).width;
       var tw = 30 * u + w1 + 8 * u + w2 + 16 * u, th = 30 * u;
-      var cx = w.x + w.w / 2, cy = y + bh + 34 * u;
+      var cx = w.x + w.w / 2, cy = y + bh + 56 * u;
       ctx.save(); ctx.globalAlpha = al; ctx.translate(cx, cy); ctx.scale(sc, sc);
       var junk = st.toast.food.kind === 'junk';
       pill(-tw / 2, -th / 2, tw, th, '#FFFDF7', junk ? '#FF8A7A' : '#49C58B');
       ctx.drawImage(spr.food[st.toast.food.id], -tw / 2 + 4 * u, -13 * u, 26 * u, 26 * u);
-      ctx.textAlign = 'left'; ctx.fillStyle = '#2A1B3D'; ctx.font = font(800, 14 * u);
+      ctx.textAlign = 'left'; ctx.fillStyle = '#2A1B3D'; ctx.font = fontD(800, 14.5 * u);
       ctx.fillText(name, -tw / 2 + 33 * u, 1);
       ctx.fillStyle = junk ? '#C2493B' : '#1F8A5B'; ctx.font = font(600, 12.5 * u);
       ctx.fillText(key, -tw / 2 + 33 * u + w1 + 8 * u, 1);
@@ -620,28 +775,56 @@
     if (st.banner) {
       var bt = st.banner.t, ba = clamp(bt / 0.2, 0, 1) * clamp((1.6 - bt) / 0.4, 0, 1);
       ctx.save(); ctx.globalAlpha = ba; ctx.textAlign = 'center';
-      ctx.font = font(900, 38 * u); ctx.lineWidth = 7 * u; ctx.strokeStyle = 'rgba(27,18,48,0.8)';
+      ctx.font = fontD(900, 38 * u); ctx.lineWidth = 7 * u; ctx.strokeStyle = 'rgba(27,18,48,0.8)';
       var bx = w.x + w.w / 2, byy = w.y + w.h * 0.42 - (1 - easeOutBack(bt / 0.3)) * 14;
       ctx.strokeText(st.banner.text, bx, byy); ctx.fillStyle = '#FFF4D6'; ctx.fillText(st.banner.text, bx, byy);
       ctx.restore();
     }
     // tutorial hint
-    var nf = null, i;
+    var nf = null, i, hints = training ? HINTS_T : HINTS;
     for (i = 0; i < st.foods.length; i++) if (CHAR_X + st.foods[i].x - st.dist > CHAR_X - 14) { nf = st.foods[i]; break; }
-    var hint = nf && nf.g < HINTS.length ? HINTS[nf.g] : (!st.jumped && st.t < 2.5 ? HINTS[0] : null);
-    if (hint && st.mode === 'play') {
-      ctx.font = font(800, 14.5 * u); ctx.textAlign = 'center';
-      var hw = ctx.measureText(hint).width + 26 * u, hx = w.x + w.w / 2 + 20 * u, hy = w.y + w.h - (GROUND * L.s) / 2;
-      var bob = Math.sin(st.clock * 5) * 2;
+    var hint = nf && nf.g < hints.length ? hints[nf.g] : (!st.jumped && st.t < 2.5 ? hints[0] : null);
+    if (hint && st.mode === 'play' && !st.lesson) {
+      fitFont(hint, w.w - 60 * u, 800, 14.5 * u, 11 * u); ctx.textAlign = 'center';
+      var hw = ctx.measureText(hint).width + 26 * u, hx = w.x + w.w / 2 + 12 * u, hy = w.y + w.h - (GROUND * L.s) / 2;
+      hx = clamp(hx, w.x + hw / 2 + 6, w.x + w.w - hw / 2 - 6);
+      var bob = calm ? 0 : Math.sin(st.clock * 5) * 2;
       pill(hx - hw / 2, hy - 14 * u + bob, hw, 28 * u, 'rgba(27,18,48,0.85)', '#FFD86B');
       ctx.fillStyle = '#FFFFFF'; ctx.fillText(hint, hx, hy + bob + 1);
     }
   }
 
+  // Sound and training switches. Drawn last so they stay bright during a lesson.
+  function drawButtons() {
+    var w = L.world, u = L.u, pad = 10 * u, r = 15 * u, mx = w.x + w.w - pad - r, my = w.y + pad + r;
+    L.mute = { x: mx, y: my, r: Math.max(r + 6, 24) };
+    ctx.beginPath(); ctx.arc(mx, my, r, 0, TAU); ctx.fillStyle = 'rgba(27,18,48,0.55)'; ctx.fill();
+    ctx.fillStyle = '#FFFFFF'; ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = 1.7 * u; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(mx - 7 * u, my - 2.6 * u); ctx.lineTo(mx - 3.5 * u, my - 2.6 * u); ctx.lineTo(mx + 0.5 * u, my - 6 * u);
+    ctx.lineTo(mx + 0.5 * u, my + 6 * u); ctx.lineTo(mx - 3.5 * u, my + 2.6 * u); ctx.lineTo(mx - 7 * u, my + 2.6 * u); ctx.closePath(); ctx.fill();
+    if (muted) { ctx.beginPath(); ctx.moveTo(mx + 3 * u, my - 3 * u); ctx.lineTo(mx + 8 * u, my + 3 * u); ctx.moveTo(mx + 8 * u, my - 3 * u); ctx.lineTo(mx + 3 * u, my + 3 * u); ctx.stroke(); }
+    else { ctx.beginPath(); ctx.arc(mx + 1 * u, my, 4.5 * u, -0.9, 0.9); ctx.stroke(); ctx.beginPath(); ctx.arc(mx + 1 * u, my, 7.8 * u, -0.8, 0.8); ctx.stroke(); }
+
+    L.trainBtn = null;
+    if (st.mode !== 'play') return;
+    ctx.font = font(800, 12 * u);
+    var th = 21 * u, tw = ctx.measureText('Training').width + 52 * u;
+    var tx = w.x + w.w - pad - tw, ty = w.y + pad + 4 * u + 22 * u + 9 * u;
+    var hp = Math.max(8, (44 - th) / 2);
+    L.trainBtn = { x: tx - 10, y: ty - hp, w: tw + 20, h: th + hp * 2 };
+    pill(tx, ty, tw, th, 'rgba(27,18,48,0.78)', training ? '#3DDC97' : 'rgba(255,255,255,0.35)');
+    ctx.fillStyle = '#FFFFFF'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillText('Training', tx + 11 * u, ty + th / 2 + 0.5);
+    var sx = tx + tw - 35 * u, sy = ty + th / 2;
+    pill(sx, sy - 7 * u, 26 * u, 14 * u, training ? '#3DDC97' : 'rgba(255,255,255,0.3)');
+    ctx.fillStyle = '#FFFFFF'; ctx.beginPath(); ctx.arc(training ? sx + 19 * u : sx + 7 * u, sy, 5.2 * u, 0, TAU); ctx.fill();
+  }
+
   /* ---------------- drawing: gut ---------------- */
-  function fitFont(text, maxW, weight, px, minPx) {
-    ctx.font = font(weight, px);
-    while (px > minPx && ctx.measureText(text).width > maxW) { px -= 0.5; ctx.font = font(weight, px); }
+  function fitFont(text, maxW, weight, px, minPx, disp) {
+    var f = disp ? fontD : font;
+    ctx.font = f(weight, px);
+    while (px > minPx && ctx.measureText(text).width > maxW) { px -= 0.5; ctx.font = f(weight, px); }
   }
   function wrap(text, maxW) {
     var words = text.split(' '), lines = [], cur = '';
@@ -656,12 +839,27 @@
   function drawGut() {
     var g = L.gut, u = L.u, sim = st.sim, i, x;
     var mucTop = L.epiTop - L.mucMax * sim.M;
+    var rad = L.land ? 0 : 20 * u;
     ctx.save();
-    ctx.beginPath(); ctx.rect(g.x, g.y, g.w, g.h); ctx.clip();
+    if (rad) { ctx.fillStyle = '#E7CD98'; ctx.fillRect(g.x, g.y, g.w, rad); }
+    ctx.beginPath();
+    ctx.moveTo(g.x, g.y + g.h); ctx.lineTo(g.x, g.y + rad); ctx.quadraticCurveTo(g.x, g.y, g.x + rad, g.y);
+    ctx.lineTo(g.x + g.w - rad, g.y); ctx.quadraticCurveTo(g.x + g.w, g.y, g.x + g.w, g.y + rad);
+    ctx.lineTo(g.x + g.w, g.y + g.h); ctx.closePath();
+    ctx.clip();
     ctx.translate(g.x, g.y);
     var gr = ctx.createRadialGradient(g.w / 2, g.h * 0.5, 10, g.w / 2, g.h * 0.5, Math.max(g.w, g.h) * 0.8);
     gr.addColorStop(0, '#35225A'); gr.addColorStop(1, '#150D24');
     ctx.fillStyle = gr; ctx.fillRect(0, 0, g.w, g.h);
+    // out-of-focus glows, like microbes beyond the focal plane
+    for (i = 0; i < 7; i++) {
+      var br = (40 + hash(i + 5) * 44) * u, span = g.w + br * 2;
+      var bx = (hash(i + 3) * span + st.clock * (2 + hash(i) * 4) * u) % span - br;
+      var bokY = L.lumTop + hash(i + 11) * (L.epiTop - L.lumTop);
+      ctx.globalAlpha = 0.10 + 0.04 * Math.sin(st.clock * 0.5 + i * 1.7);
+      ctx.drawImage(spr.bokeh[TAXA[(i * 3) % TAXA.length].id], bx - br, bokY - br, br * 2, br * 2);
+    }
+    ctx.globalAlpha = 1;
     // drifting specks
     ctx.fillStyle = 'rgba(255,255,255,0.10)';
     for (i = 0; i < 26; i++) {
@@ -676,6 +874,12 @@
       ctx.translate(b.x, b.y); ctx.rotate(b.rot);
       A.bit(ctx, b.k, NUT[b.k].color, b.s * u * 1.15);
       ctx.restore();
+    }
+    // a ripple where food enters
+    for (i = 0; i < st.ripples.length; i++) {
+      var rp = st.ripples[i], rk = rp.t / 0.6, re = 1 - (1 - rk) * (1 - rk);
+      ctx.beginPath(); ctx.arc(rp.x, rp.y, (10 + 64 * re) * u, 0, TAU);
+      ctx.strokeStyle = A.rgba(rp.col, 0.6 * (1 - rk)); ctx.lineWidth = 2.5 * u * (1 - rk) + 0.5; ctx.stroke();
     }
     // butyrate
     for (i = 0; i < st.buty.length; i++) {
@@ -703,7 +907,7 @@
     }
     ctx.strokeStyle = 'rgba(190,255,245,0.75)'; ctx.lineWidth = 1.5 * u; ctx.stroke();
     var thin = sim.M < 0.42;
-    ctx.font = font(700, 10 * u); ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+    ctx.font = font(700, 11.5 * u); ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
     ctx.fillStyle = thin ? 'rgba(255,150,140,' + (0.7 + 0.3 * Math.sin(st.clock * 7)) + ')' : 'rgba(225,255,250,0.85)';
     ctx.fillText(thin ? 'mucus barrier is thin' : 'mucus barrier', g.w - 8 * u, Math.min(L.epiTop - 7 * u, mucTop + Math.max(8 * u, (L.epiTop - mucTop) / 2)));
 
@@ -726,15 +930,25 @@
       ig.addColorStop(0, 'rgba(255,60,60,0)'); ig.addColorStop(1, 'rgba(255,60,60,' + (sim.I * 0.42) + ')');
       ctx.fillStyle = ig; ctx.fillRect(0, L.epiTop - 90 * u, g.w, 90 * u + L.epiH);
     }
-    ctx.font = font(700, 10 * u); ctx.textAlign = 'left'; ctx.fillStyle = 'rgba(40,16,50,0.75)';
+    ctx.font = font(800, 11.5 * u); ctx.textAlign = 'left'; ctx.fillStyle = 'rgba(40,16,50,0.82)';
     ctx.fillText('gut lining', 8 * u, g.h - 8 * u);
 
     drawGutHeader();
     drawMsg();
     // frame
-    ctx.fillStyle = '#FFC857';
-    if (L.land) ctx.fillRect(0, 0, 3, g.h); else ctx.fillRect(0, 0, g.w, 3);
     ctx.restore();
+    // gold rim
+    ctx.strokeStyle = '#FFC857'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+    ctx.beginPath();
+    if (L.land) { ctx.moveTo(g.x + 1.5, g.y); ctx.lineTo(g.x + 1.5, g.y + g.h); }
+    else {
+      ctx.moveTo(g.x + 1.5, g.y + rad + 10 * u); ctx.lineTo(g.x + 1.5, g.y + rad);
+      ctx.quadraticCurveTo(g.x + 1.5, g.y + 1.5, g.x + rad, g.y + 1.5);
+      ctx.lineTo(g.x + g.w - rad, g.y + 1.5);
+      ctx.quadraticCurveTo(g.x + g.w - 1.5, g.y + 1.5, g.x + g.w - 1.5, g.y + rad);
+      ctx.lineTo(g.x + g.w - 1.5, g.y + rad + 10 * u);
+    }
+    ctx.stroke();
   }
 
   function drawAgents(inMucus) {
@@ -759,11 +973,11 @@
     hg.addColorStop(0, 'rgba(21,13,36,0.92)'); hg.addColorStop(0.85, 'rgba(21,13,36,0.8)'); hg.addColorStop(1, 'rgba(21,13,36,0)');
     ctx.fillStyle = hg; ctx.fillRect(0, 0, g.w, L.lumTop + 10 * u);
     ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
-    ctx.font = font(800, 11.5 * u); ctx.fillStyle = '#FFD86B';
-    ctx.fillText('Inside your gut', pad + 2 * u, 12.5 * u);
-    ctx.textAlign = 'right'; ctx.font = font(700, 11 * u);
+    ctx.font = fontD(800, 13 * u); ctx.fillStyle = '#FFD86B';
+    ctx.fillText('Inside your gut', pad + 7 * u, 13 * u);
+    ctx.textAlign = 'right'; ctx.font = font(700, 12 * u);
     ctx.fillStyle = sim.rich >= 7 ? '#8FF0DC' : sim.rich >= 5 ? '#E9DCFF' : '#FF9B8A';
-    ctx.fillText(sim.rich + ' of ' + TAXA.length + ' groups active', g.w - pad - 2 * u, 12.5 * u);
+    ctx.fillText(sim.rich + ' of ' + TAXA.length + ' groups active', g.w - pad - 7 * u, 13 * u);
 
     var cw = (g.w - pad * 2) / 4, ic = 19 * u;
     for (i = 0; i < TAXA.length; i++) {
@@ -771,15 +985,15 @@
       var x = pad + col * cw, y = L.legY + row * L.rowH, a = sim.a[t.id], q = a < QUIET;
       ctx.globalAlpha = q ? 0.45 : 1;
       ctx.drawImage(spr.mic[t.id][1], x - 1 * u, y + (L.rowH - ic) / 2 - 1 * u, ic, ic);
-      var nx = x + ic + 1 * u, nw = cw - ic - 12 * u;
+      var nx = x + ic + 1 * u, nw = cw - ic - 5 * u, bwid = nw - 11 * u;
       ctx.textAlign = 'left'; ctx.fillStyle = '#F4EEFF';
-      fitFont(t.short, nw, 700, 10.5 * u, 7.5 * u);
-      ctx.fillText(t.short, nx, y + 7.5 * u);
-      ctx.fillStyle = 'rgba(255,255,255,0.14)'; A.rr(ctx, nx, y + 14 * u, nw + 6 * u, 4.2 * u, 2.1 * u); ctx.fill();
-      ctx.fillStyle = t.color; A.rr(ctx, nx, y + 14 * u, Math.max(4.2 * u, (nw + 6 * u) * clamp(a / 1.05, 0, 1)), 4.2 * u, 2.1 * u); ctx.fill();
+      fitFont(t.short, nw, 800, 12 * u, 10.5);
+      ctx.fillText(t.short, nx, y + 7 * u);
+      ctx.fillStyle = 'rgba(255,255,255,0.14)'; A.rr(ctx, nx, y + 14.5 * u, bwid, 4.6 * u, 2.3 * u); ctx.fill();
+      ctx.fillStyle = t.color; A.rr(ctx, nx, y + 14.5 * u, Math.max(4.6 * u, bwid * clamp(a / 1.05, 0, 1)), 4.6 * u, 2.3 * u); ctx.fill();
       ctx.globalAlpha = 1;
       if (st.trend[t.id]) {
-        var up = st.trend[t.id] > 0, ax = x + cw - 7 * u, ay = y + 7.5 * u, d = up ? -1 : 1;
+        var up = st.trend[t.id] > 0, ax = x + cw - 9 * u, ay = y + 16.8 * u, d = up ? -1 : 1;
         ctx.beginPath(); ctx.moveTo(ax, ay + d * 3.4 * u); ctx.lineTo(ax - 3.4 * u, ay - d * 2.6 * u); ctx.lineTo(ax + 3.4 * u, ay - d * 2.6 * u); ctx.closePath();
         ctx.fillStyle = up ? '#5BF0A5' : '#FF7A6B'; ctx.fill();
       }
@@ -788,7 +1002,7 @@
     var gw = (g.w - pad * 2) / 3;
     for (i = 0; i < 3; i++) {
       var gx = pad + i * gw, gy = L.gaugeY + 8 * u, v = gs[i][1];
-      ctx.textAlign = 'left'; ctx.font = font(700, 10.5 * u); ctx.fillStyle = '#CFC2EE';
+      ctx.textAlign = 'left'; ctx.font = font(700, 12 * u); ctx.fillStyle = '#DDD2F5';
       ctx.fillText(gs[i][0], gx + 2 * u, gy);
       var lw = ctx.measureText(gs[i][0]).width + 8 * u, bw = gw - lw - 10 * u;
       ctx.fillStyle = 'rgba(255,255,255,0.14)'; A.rr(ctx, gx + lw, gy - 3.5 * u, bw, 7 * u, 3.5 * u); ctx.fill();
@@ -802,8 +1016,8 @@
     var g = L.gut, u = L.u, m = st.msg;
     var hold = m.prio > 1 ? 3.0 : 2.8, al = clamp(m.age / 0.18, 0, 1) * clamp((hold - m.age) / 0.25, 0.0, 1);
     if (m.prio === 1 && st.msgs.length) al = clamp(m.age / 0.18, 0, 1) * clamp((1.5 - m.age) / 0.2, 0, 1);
-    ctx.font = font(700, 13 * u);
-    var lines = wrap(m.text, g.w - 60 * u), lh = 17 * u, bw = 0;
+    ctx.font = font(700, 14 * u);
+    var lines = wrap(m.text, g.w - 60 * u), lh = 18.5 * u, bw = 0;
     lines.forEach(function (l) { bw = Math.max(bw, ctx.measureText(l).width); });
     bw += 34 * u;
     var bh = lines.length * lh + 12 * u, x = (g.w - bw) / 2, y = L.lumTop + 6 * u + (1 - easeOutBack(m.age / 0.25)) * -8;
@@ -816,6 +1030,159 @@
     ctx.restore();
   }
 
+  function holeRect(name) {
+    var w = L.world, g = L.gut;
+    if (name === 'world') return { x: w.x, y: w.y, w: w.w, h: w.h };
+    if (name === 'gut') return { x: g.x, y: g.y, w: g.w, h: g.h };
+    if (name === 'health') return L.healthRect || null;
+    return null;
+  }
+
+  function drawCard(les, step) {
+    var u = L.u, g = L.gut, w = L.world, inGut = step.card === 'gut';
+    var reg = inGut ? { x: g.x, y: g.y + L.lumTop, w: g.w, h: L.epiTop - L.lumTop }
+                    : { x: w.x, y: w.y + 71 * u, w: w.w, h: w.h - 71 * u };
+    var cw = Math.min(reg.w - 20 * u, 350 * u), pad = 14 * u, tw = cw - pad * 2;
+    var lh = 19.5 * u, headH = step.icon ? 44 * u : 24 * u;
+    ctx.font = font(600, 14 * u);
+    var lines = wrap(step.text, tw);
+    var chH = pad + headH + 8 * u + lines.length * lh + 8 * u + 20 * u + pad * 0.6;
+    var x = reg.x + (reg.w - cw) / 2, y = inGut ? reg.y + Math.max(8 * u, (reg.h - chH) / 2 - 10 * u) : reg.y;
+    // On short screens a full-width card would cover the runner. Sit beside her instead.
+    if (!inGut && step.hole === 'gut' && L.lens && !L.land) {
+      var sideX = L.lens.x + 44 * L.s + 10 * u, sideW = w.x + w.w - 8 * u - sideX;
+      if (y + chH > L.lens.y - 38 * L.s && sideW > 170 * u) {
+        cw = sideW; tw = cw - pad * 2; x = sideX;
+        lines = wrap(step.text, tw);
+        chH = pad + headH + 8 * u + lines.length * lh + 8 * u + 20 * u + pad * 0.6;
+      }
+    }
+    var pop = calm ? 1 : easeOutBack(les.t / 0.3);
+    ctx.save();
+    ctx.translate(x + cw / 2, y + chH / 2); ctx.scale(pop, pop); ctx.translate(-cw / 2, -chH / 2);
+    ctx.shadowColor = 'rgba(0,0,0,0.45)'; ctx.shadowBlur = 18 * DPR; ctx.shadowOffsetY = 4 * DPR;
+    A.rr(ctx, 0, 0, cw, chH, 18 * u); ctx.fillStyle = '#FFF8EE'; ctx.fill();
+    ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+    ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    if (step.icon) {
+      ctx.fillStyle = '#FFFFFF'; ctx.beginPath(); ctx.arc(pad + 22 * u, pad + 22 * u, 23 * u, 0, TAU); ctx.fill();
+      ctx.drawImage(spr.food[step.icon], pad, pad, 44 * u, 44 * u);
+      var tx = pad + 54 * u;
+      ctx.fillStyle = '#2A1B3D'; fitFont(step.title, cw - tx - pad, 900, 19 * u, 13 * u, true); ctx.fillText(step.title, tx, pad + 11 * u);
+      ctx.font = font(800, 11.5 * u);
+      var cwid = ctx.measureText(step.chip).width + 16 * u;
+      pill(tx, pad + 24 * u, cwid, 19 * u, A.mixHex(step.color, '#FFF8EE', 0.25), 'rgba(42,27,61,0.25)');
+      ctx.fillStyle = '#2A1B3D'; ctx.fillText(step.chip, tx + 8 * u, pad + 34 * u);
+    } else {
+      if (step.color) { ctx.fillStyle = step.color; ctx.beginPath(); ctx.arc(pad + 6 * u, pad + 12 * u, 6 * u, 0, TAU); ctx.fill(); ctx.strokeStyle = 'rgba(42,27,61,0.3)'; ctx.lineWidth = 1; ctx.stroke(); }
+      var ox = step.color ? 18 * u : 0;
+      ctx.fillStyle = '#2A1B3D'; fitFont(step.title, tw - ox, 900, 19 * u, 13 * u, true); ctx.fillText(step.title, pad + ox, pad + 12 * u);
+    }
+    ctx.font = font(600, 14 * u); ctx.fillStyle = '#2A1B3D';
+    var by = pad + headH + 8 * u;
+    lines.forEach(function (l, i) { ctx.fillText(l, pad, by + lh * (i + 0.5)); });
+    var ready = les.t >= step.min, cy = by + lines.length * lh + 8 * u + 10 * u, i;
+    ctx.font = font(800, 13 * u); ctx.textAlign = 'right';
+    ctx.fillStyle = 'rgba(22,128,107,' + (ready ? 0.72 + 0.28 * Math.sin(st.clock * 6) : 0.25) + ')';
+    ctx.fillText((step.cta || 'Tap to continue') + '  ›', cw - pad, cy);
+    if (les.steps.length > 1) {
+      for (i = 0; i < les.steps.length; i++) {
+        ctx.beginPath(); ctx.arc(pad + 4 * u + i * 12 * u, cy, 3.4 * u, 0, TAU);
+        ctx.fillStyle = i === les.i ? '#2A1B3D' : 'rgba(42,27,61,0.22)'; ctx.fill();
+      }
+    }
+    ctx.restore();
+    return { x: x, y: y, w: cw, h: chH };
+  }
+
+  function drawLesson() {
+    var les = st.lesson;
+    if (!les) return;
+    var step = les.steps[les.i], u = L.u, g = L.gut, t = les.t, i;
+    var hole = holeRect(step.hole), spot = step.hole === 'gut' && L.lens, le = L.lens;
+    var fade = les.i === 0 ? clamp(t / 0.25, 0, 1) : 1;
+
+    // Dim everything except the part to look at. Keep the runner lit when the gut is the subject.
+    ctx.save();
+    ctx.globalAlpha = fade;
+    ctx.beginPath(); ctx.rect(0, 0, W, H);
+    if (hole) ctx.rect(hole.x, hole.y, hole.w, hole.h);
+    if (spot) { ctx.moveTo(le.x + 44 * L.s, le.y - 6 * L.s); ctx.arc(le.x, le.y - 6 * L.s, 44 * L.s, 0, TAU); }
+    ctx.fillStyle = 'rgba(12,7,22,0.76)'; ctx.fill('evenodd');
+    var glow = 'rgba(255,200,87,' + (0.7 + 0.3 * Math.sin(st.clock * 5)) + ')';
+    ctx.strokeStyle = glow; ctx.lineWidth = 3;
+    if (hole) { A.rr(ctx, hole.x + 1.5, hole.y + 1.5, hole.w - 3, hole.h - 3, 10 * u); ctx.stroke(); }
+    if (spot) {
+      ctx.beginPath(); ctx.arc(le.x, le.y - 6 * L.s, 44 * L.s, 0, TAU); ctx.stroke();
+      var x1, y1, x2, y2;
+      if (L.land) { x1 = g.x; y1 = g.y + 12; x2 = g.x; y2 = g.y + g.h - 12; }
+      else { x1 = g.x + 12; y1 = g.y; x2 = g.x + g.w - 12; y2 = g.y; }
+      ctx.setLineDash([6, 6]); ctx.lineDashOffset = -st.clock * 30; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(le.x, le.y); ctx.lineTo(x2, y2); ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    ctx.restore();
+
+    // The food drops from the runner into the gut.
+    if (les.food && !les.arrived) {
+      var k = clamp(t / 0.55, 0, 1), e = k * k;
+      var ex = g.x + g.w / 2, ey = g.y + L.lumTop + 10 * u;
+      var fx = le.x + (ex - le.x) * e, fy = le.y + (ey - le.y) * e, fs = (58 - 22 * k) * u;
+      ctx.drawImage(spr.food[les.food.id], fx - fs / 2, fy - fs / 2, fs, fs);
+    }
+
+    // Point at the microbes this is about.
+    ctx.save(); ctx.translate(g.x, g.y);
+    if (step.taxa && step.taxa.length && (!les.food || les.arrived)) {
+      var cw = (g.w - L.pad * 2) / 4;
+      step.taxa.forEach(function (id) {
+        var T = S.TAXON_BY_ID[id], n = 0, first = null, idx = TAXA.indexOf(T);
+        for (i = 0; i < st.agents.length; i++) {
+          var ag = st.agents[i];
+          if (ag.tax !== id || ag.dying) continue;
+          n++; if (!first) first = ag;
+          ctx.beginPath(); ctx.arc(ag.x, ag.y, (17 + 2 * Math.sin(st.clock * 6 + ag.ph)) * u, 0, TAU);
+          ctx.strokeStyle = T.color; ctx.lineWidth = 2 * u; ctx.stroke();
+        }
+        A.rr(ctx, L.pad + (idx % 4) * cw - 3 * u, L.legY + ((idx / 4) | 0) * L.rowH - 1 * u, cw, L.rowH, 6 * u);
+        ctx.strokeStyle = T.color; ctx.lineWidth = 2.5; ctx.stroke();
+        if (first) {
+          var label = T.name + '  ×' + n;
+          ctx.font = font(800, 12 * u);
+          var lw = ctx.measureText(label).width + 16 * u;
+          var lx = clamp(first.x, lw / 2 + 4, g.w - lw / 2 - 4), ly = Math.max(L.lumTop + 14 * u, first.y - 28 * u);
+          pill(lx - lw / 2, ly - 10 * u, lw, 20 * u, 'rgba(20,12,36,0.92)', T.color);
+          ctx.fillStyle = '#FFFFFF'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText(label, lx, ly + 0.5);
+        }
+      });
+    }
+    if (step.mark) {
+      var mucTop = L.epiTop - L.mucMax * st.sim.M, y0 = step.mark === 'mucus' ? mucTop - 9 * u : L.epiTop - 5 * u;
+      A.rr(ctx, 4 * u, y0, g.w - 8 * u, g.h - y0 - 3 * u, 8 * u);
+      ctx.setLineDash([7 * u, 5 * u]); ctx.lineDashOffset = -st.clock * 24;
+      ctx.strokeStyle = '#FFD86B'; ctx.lineWidth = 2.5; ctx.stroke(); ctx.setLineDash([]);
+    }
+    ctx.restore();
+
+    var card = drawCard(les, step);
+    if (step.card === 'world' && step.hole === 'gut') {
+      var cyy = card.y + card.h + 15 * u, ccx = card.x + card.w / 2;
+      ctx.font = font(800, 12.5 * u); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.lineWidth = 3 * u; ctx.strokeStyle = 'rgba(12,7,22,0.8)'; ctx.lineJoin = 'round';
+      ctx.strokeText('Watch your gut', ccx - 10 * u, cyy); ctx.fillStyle = '#FFD86B'; ctx.fillText('Watch your gut', ccx - 10 * u, cyy);
+      var hx = ccx - 10 * u + ctx.measureText('Watch your gut').width / 2 + 12 * u;
+      ctx.lineCap = 'round'; ctx.strokeStyle = '#FFD86B'; ctx.lineWidth = 2.6 * u;
+      for (i = 0; i < 2; i++) {
+        var o = (i * 6 + Math.sin(st.clock * 6) * 2) * u;
+        ctx.beginPath();
+        if (L.land) { ctx.moveTo(hx + o, cyy - 5 * u); ctx.lineTo(hx + o + 5 * u, cyy); ctx.lineTo(hx + o, cyy + 5 * u); }
+        else { ctx.moveTo(hx - 5 * u, cyy - 5 * u + o); ctx.lineTo(hx, cyy + o); ctx.lineTo(hx + 5 * u, cyy - 5 * u + o); }
+        ctx.stroke();
+      }
+    }
+  }
+
   function draw() {
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
     ctx.fillStyle = '#120B1F'; ctx.fillRect(0, 0, W, H);
@@ -823,15 +1190,17 @@
     drawGut();
     drawCone();
     drawHud();
+    drawLesson();
+    drawButtons();
   }
 
   /* ---------------- screens ---------------- */
   function start() {
     audioOn();
     reset('play');
-    st.banner = { text: 'Day 1', t: 0 };
     $('title').classList.remove('show'); $('end').classList.remove('show'); $('sci').classList.remove('show');
-    sfx.day();
+    if (training) st.lessonQ.push(tourLesson());
+    else { st.banner = { text: 'Day 1', t: 0 }; sfx.day(); }
   }
 
   function verdict(sim) {
@@ -896,12 +1265,16 @@
       '<div class="dark"><div class="lab">Your microbes · ' + sim.rich + ' of ' + TAXA.length + ' groups active</div><div class="taxa">' + taxa + '</div></div>' +
       (eatenHtml ? '<div class="lab2">What you ate</div><div class="ateRow">' + eatenHtml + '</div>' : '') +
       '<p class="tip">' + tip(sim, tried, nPlant, nJunk) + '</p>' +
-      '<button class="btn" id="againBtn">Play again</button>' +
+      (training
+        ? '<button class="btn" id="fastBtn">Play at full speed</button><button class="link" id="againBtn">Train again</button>'
+        : '<button class="btn" id="againBtn">Play again</button><button class="link" id="trainBtn">Play in training mode</button>') +
       '<button class="link" id="sciBtn2">The science behind the game</button>' +
       '<div class="credit">Mazmanian Lab · Caltech</div>';
     $('end').classList.add('show');
     $('end').scrollTop = 0;
     $('againBtn').onclick = start;
+    if ($('fastBtn')) $('fastBtn').onclick = function () { setTraining(false); start(); };
+    if ($('trainBtn')) $('trainBtn').onclick = function () { setTraining(true); start(); };
     $('sciBtn2').onclick = openSci;
   }
 
@@ -918,20 +1291,25 @@
   }
 
   /* ---------------- input ---------------- */
+  function tap() { if (st.lesson) advanceLesson(); else jump(); }
   cv.addEventListener('pointerdown', function (e) {
     e.preventDefault();
     audioOn();
-    var m = L.mute;
+    var m = L.mute, b = L.trainBtn;
     if (m && Math.abs(e.clientX - m.x) < m.r && Math.abs(e.clientY - m.y) < m.r) {
       muted = !muted;
       try { localStorage.setItem('gf_mute', muted ? '1' : '0'); } catch (err) {}
       return;
     }
-    jump();
+    if (b && e.clientX >= b.x && e.clientX <= b.x + b.w && e.clientY >= b.y && e.clientY <= b.y + b.h) {
+      setTraining(!training);
+      return;
+    }
+    tap();
   });
   window.addEventListener('keydown', function (e) {
     if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') {
-      if (st.mode === 'play' || st.mode === 'ending') { e.preventDefault(); if (!e.repeat) jump(); }
+      if (st.mode === 'play' || st.mode === 'ending') { e.preventDefault(); if (!e.repeat) tap(); }
     }
   });
   document.addEventListener('touchmove', function (e) { if (e.target === cv) e.preventDefault(); }, { passive: false });
@@ -940,6 +1318,7 @@
   window.addEventListener('orientationchange', function () { setTimeout(layout, 250); });
 
   $('startBtn').onclick = start;
+  $('trainChk').onchange = function () { setTraining(this.checked); };
   $('sciBtn1').onclick = openSci;
   $('sciClose').onclick = function () { $('sci').classList.remove('show'); };
 
@@ -954,10 +1333,13 @@
   }
   layout();
   reset('title');
+  setTraining(training);
+  ['bifido', 'akk', 'roseburia', 'bacteroides'].forEach(function (id, i) { $('m' + (i + 1)).src = iconURL('mic', id, 1); });
   requestAnimationFrame(frame);
 
   window.GutGame = {
-    state: function () { return st; }, start: start, jump: jump, layout: function () { return L; },
+    state: function () { return st; }, start: start, jump: jump, tap: tap, layout: function () { return L; },
+    setTraining: setTraining, training: function () { return training; },
     step: function (sec) { for (var t = 0; t < sec; t += 1 / 30) update(1 / 30); },
     feed: function (id) { arrive(S.FOOD_BY_ID[id]); st.eaten[id] = (st.eaten[id] || 0) + 1; }
   };

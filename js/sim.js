@@ -16,14 +16,23 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
+  // teach = what training mode says the first time you eat this kind of food.
+  // feeds = the groups that training mode points at.
   var NUTRIENTS = {
-    fructan: { name: 'Inulin', color: '#FFE08A' },
-    starch: { name: 'Resistant starch', color: '#F3EEE3' },
-    pectin: { name: 'Soluble fiber', color: '#9BE7A8' },
-    poly: { name: 'Polyphenols', color: '#B79CFF' },
-    live: { name: 'Live microbes', color: '#C9F27B' },
-    fat: { name: 'Saturated fat', color: '#FFC14D' },
-    sugar: { name: 'Added sugar', color: '#FFFFFF' }
+    fructan: { name: 'Inulin', color: '#FFE08A', feeds: ['bifido'],
+      teach: 'You cannot digest this fiber. Bifidobacterium can. Watch it multiply.' },
+    starch: { name: 'Resistant starch', color: '#F3EEE3', feeds: ['bromii', 'roseburia'],
+      teach: 'Ruminococcus breaks it open. Roseburia shares the pieces and makes butyrate.' },
+    pectin: { name: 'Soluble fiber', color: '#9BE7A8', feeds: ['bacteroides', 'faecali'],
+      teach: 'Bacteroides and Faecalibacterium feed on it. Each kind of fiber feeds a different crowd.' },
+    poly: { name: 'Polyphenols', color: '#B79CFF', feeds: ['akk'],
+      teach: 'These plant pigments favor Akkermansia, which lives in your mucus layer.' },
+    live: { name: 'Live microbes', color: '#C9F27B', feeds: ['lacto'],
+      teach: 'Fermented foods carry live microbes. Lactobacillus joins your gut for a while, then moves on.' },
+    fat: { name: 'Saturated fat', color: '#FFC14D', feeds: ['bilophila'],
+      teach: 'Fat brings bile into your gut. Bilophila thrives on bile. The fiber eaters get nothing.' },
+    sugar: { name: 'Added sugar', color: '#FFFFFF', feeds: [],
+      teach: 'Sugar is absorbed before it reaches your gut microbes. They get nothing to eat.' }
   };
 
   // n = how much of each nutrient reaches the colon (0 to 1).
@@ -74,7 +83,7 @@
       eats: ['fructan', 'starch'],
       role: 'Loves inulin. Makes acetate that feeds other microbes.',
       needs: 'inulin (onion, beans)' },
-    { id: 'bromii', name: 'Ruminococcus', short: 'Ruminococcus', color: '#B08CFF',
+    { id: 'bromii', name: 'Ruminococcus', short: 'Rumino', color: '#B08CFF',
       eats: ['starch'],
       role: 'A keystone. It opens up resistant starch so others can share.',
       needs: 'resistant starch (banana, beans)' },
@@ -181,8 +190,8 @@
     s.Ht = healthTarget();
     s.H = s.Ht;
 
-    s.eat = function (food, delay) {
-      s.pending.push({ n: food.n, t: delay || 0 });
+    s.eat = function (food, delay, mult) {
+      s.pending.push({ n: food.n, t: delay || 0, m: mult || 1 });
     };
 
     s.step = function (dt) {
@@ -192,7 +201,7 @@
         var p = s.pending[i];
         p.t -= dt;
         if (p.t <= 0) {
-          for (k in p.n) s.pools[k] += p.n[k];
+          for (k in p.n) s.pools[k] += p.n[k] * p.m;
           s.pending.splice(i, 1);
         }
       }
