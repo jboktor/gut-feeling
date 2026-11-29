@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   var S = window.GutSim, A = window.GutArt;
-  var FOODS = S.FOODS, TAXA = S.TAXA, NUT = S.NUTRIENTS, QUIET = S.QUIET;
+  var FOODS = S.FOODS, TAXA = S.TAXA, NUT = S.NUTRIENTS, QUIET = S.QUIET, FED = S.FED;
   var clamp = A.clamp, TAU = Math.PI * 2;
   var FONT = '"Nunito", ui-rounded, "SF Pro Rounded", "Segoe UI", system-ui, -apple-system, sans-serif';
   var FONT_D = '"Grandstander", ' + FONT;
@@ -11,9 +11,28 @@
   var GROUND = 40, CHAR_X = 66, GRAV = 1500, JUMP_V = 545;
   var LOW_Y = 19, HIGH_Y = 96, FOOD_R = 13;
   var PER = 10; // microbes drawn per unit of abundance
-  var HINTS = ['Tap to jump and grab it', 'Jump over food to skip it', 'High or low? You choose'];
   var HINTS_T = ['Tap to jump and grab it', 'Stay on the ground to eat it', 'Jump over to skip it. Or eat it and see.', 'High or low? You choose'];
   var SLOW = 0.55; // training mode runs the world in slow motion
+  // Full-speed difficulty, all in one place.
+  var FAST = {
+    v0: 135, v1: 85,            // speed on day 1, and how much it gains by day 7
+    runFrom: 0.1, runRamp: 0.6, runMax: 0.4, // staggered runs: when they start, how fast they take over, their ceiling
+    triple: 0.25,               // late in the week, the chance a staggered run has three foods
+    gapLo: 0.5, gapHi: 0.82,    // spacing inside a run, as a share of one jump
+    rest: 1.9, restDrop: 0.55,  // seconds of breathing room between patterns, and how much is lost by day 7
+    plant: 0.62, plantDrop: 0.14, // share of foods that are plants, and how much scarcer they get
+    dose: 1.15,                 // how much one food counts for
+    common: ['onion', 'banana', 'oats', 'broccoli'] // these turn up twice as often. The rest are worth saving room for.
+  };
+  // Your stomach. It fills as you eat and empties as you run.
+  // Past "full" you can still eat, but you are stuffed, and that costs health.
+  var STOMACH = { start: 45, drain: 3, hungry: 15, full: 90, max: 125 };
+  // One goal per day, by day number. Training starts them on day 2.
+  var GOALS = {
+    fast: ['variety', 'feed', 'dodge', 'feed', 'variety', 'feed', 'dodge'],
+    train: [null, 'feed', 'dodge', 'feed', 'variety', 'feed', 'dodge'],
+    need: { fast: { feed: 2, dodge: 5, variety: 4 }, train: { feed: 1, dodge: 2, variety: 3 } }
+  };
 
   var cv = document.getElementById('game'), ctx = cv.getContext('2d');
   var W = 0, H = 0, DPR = 1, L = null, st = null, paused = false;
@@ -53,6 +72,8 @@
     good: function () { tone(660, 680, 0.1, 'triangle', 0.14); tone(990, 1000, 0.16, 'triangle', 0.12, 0.08); },
     live: function () { tone(520, 540, 0.1, 'triangle', 0.13); tone(780, 800, 0.1, 'triangle', 0.11, 0.07); tone(1040, 1050, 0.14, 'triangle', 0.1, 0.14); },
     junk: function () { tone(210, 120, 0.2, 'square', 0.06); },
+    star: function () { tone(784, 790, 0.1, 'triangle', 0.13); tone(1047, 1050, 0.1, 'triangle', 0.12, 0.09); tone(1319, 1320, 0.22, 'triangle', 0.11, 0.18); },
+    bump: function () { tone(160, 110, 0.12, 'sine', 0.12); },
     lesson: function () { tone(700, 720, 0.09, 'sine', 0.08); tone(930, 940, 0.14, 'sine', 0.07, 0.08); },
     day: function () { tone(523, 523, 0.12, 'sine', 0.08); tone(659, 659, 0.12, 'sine', 0.08, 0.1); tone(784, 784, 0.2, 'sine', 0.08, 0.2); },
     end: function () { [523, 659, 784, 1047].forEach(function (f, i) { tone(f, f, 0.22, 'triangle', 0.1, i * 0.12); }); }
@@ -128,13 +149,15 @@
   /* ---------------- state ---------------- */
   function reset(mode) {
     st = {
-      mode: mode, t: 0, clock: st ? st.clock : 0, dist: st ? st.dist : 0, day: 1, speed: 122, ts: training ? SLOW : 1,
+      mode: mode, t: 0, clock: st ? st.clock : 0, dist: st ? st.dist : 0, day: 1, speed: training ? 122 : FAST.v0, ts: training ? SLOW : 1,
       ch: { y: 0, vy: 0, ground: true, jumps: 0, phase: 0, blink: 0, blinkT: 2, squash: 0 },
       foods: [], pops: [], nextSpawn: 0, group: 0, bagP: [], bagJ: [],
       sim: S.createSim(), agents: [], bits: [], buty: [], butyAcc: 0, cellGlow: [], digest: [],
       msgs: [], msg: null, flags: {}, quiet: {}, lastQuiet: -99, mood: {}, trend: {}, cool: {}, told: {},
       toast: null, banner: null, jumped: false, eaten: {}, hist: [], histT: 0, endT: 0, shownH: 0,
-      lesson: null, lessonQ: [], lessonCool: 0, taught: {}, evTaught: {}, H0: 0, fx: [], ripples: []
+      lesson: null, lessonQ: [], lessonCool: 0, taught: {}, evTaught: {}, H0: 0, fx: [], ripples: [],
+      stomach: STOMACH.start, fullN: 0, hungryT: 0, floats: [],
+      goal: null, stars: 0, goalsN: 0, lastFeed: null
     };
     st.nextSpawn = st.dist + 250;
     st.shownH = st.sim.H;
@@ -178,7 +201,7 @@
   /* ---------------- food spawning ---------------- */
   function fromBag(bag, pool, avoid) {
     if (!bag.length) {
-      pool.forEach(function (f) { bag.push(f.id); });
+      pool.forEach(function (f) { bag.push(f.id); if (FAST.common.indexOf(f.id) >= 0) bag.push(f.id); });
       for (var i = bag.length - 1; i > 0; i--) { var j = (Math.random() * (i + 1)) | 0, t = bag[i]; bag[i] = bag[j]; bag[j] = t; }
     }
     var id = bag.pop();
@@ -187,24 +210,53 @@
   }
   var PLANTS = FOODS.filter(function (f) { return f.kind !== 'junk'; });
   var JUNK = FOODS.filter(function (f) { return f.kind === 'junk'; });
-  function pickPlant(avoid) { return fromBag(st.bagP, PLANTS, avoid); }
+  function pickPlant(avoid) {
+    var gl = st.goal;
+    if (gl && !gl.done && gl.type === 'feed' && Math.random() < 0.5) {
+      var opts = PLANTS.filter(function (f) { return f.feeds === gl.group; });
+      if (opts.length) return opts[(Math.random() * opts.length) | 0].id;
+    }
+    return fromBag(st.bagP, PLANTS, avoid);
+  }
   function pickJunk() { return fromBag(st.bagJ, JUNK); }
 
+  // Full speed: how fast the world moves at point p (0 to 1) of the week.
+  function fastSpeed(p) { return FAST.v0 + FAST.v1 * p; }
+
   function spawnGroup() {
-    var i = st.group++, g, x = st.nextSpawn, r = Math.random(), p = clamp(st.t / RUN_LEN, 0, 1);
+    var i = st.group++, g = [], x = st.nextSpawn, p = clamp(st.t / RUN_LEN, 0, 1), k;
+    var v = fastSpeed(p), jd = 0.727 * v; // jd = how far one jump carries you
+    // On a "skip junk" day there is more junk about. On a "feed" day in training, more plants.
+    var gl = st.goal, tempt = !gl || gl.done ? 0 : gl.type === 'dodge' ? 0.15 : (training && gl.type === 'feed') ? -0.15 : 0;
     if (training && i < 4) g = [[['broccoli', HIGH_Y]], [['onion', LOW_Y]], [['burger', LOW_Y]], [['apple', HIGH_Y], ['fries', LOW_Y]]][i];
     else if (!training && i < 3) g = [[['broccoli', HIGH_Y]], [['burger', LOW_Y]], [['apple', HIGH_Y], ['fries', LOW_Y]]][i];
-    else if (r < (training ? 0.3 : 0.5)) {
-      var a = pickPlant(), b = Math.random() < 0.72 ? pickJunk() : pickPlant(a);
-      // Later in the run, fiber takes more effort: plants sit high, junk sits in your path.
-      g = Math.random() < 0.5 + 0.3 * p ? [[a, HIGH_Y], [b, LOW_Y]] : [[b, HIGH_Y], [a, LOW_Y]];
-    } else if (r < (training ? 0.65 : 0.77)) g = [[Math.random() < 0.5 - 0.22 * p ? pickPlant() : pickJunk(), LOW_Y]];
-    else g = [[Math.random() < 0.62 ? pickPlant() : pickJunk(), HIGH_Y]];
+    else if (!training && Math.random() < clamp((p - FAST.runFrom) * FAST.runRamp, 0, FAST.runMax)) {
+      // A staggered run: two or three foods, closer together than one jump.
+      // Getting the fiber and dodging the rest takes early jumps and double jumps.
+      var n = p > 0.55 && Math.random() < FAST.triple ? 3 : 2, off = 0, lowJunk = 0;
+      for (k = 0; k < n; k++) {
+        var plant = Math.random() < FAST.plant - FAST.plantDrop * p - tempt, low = Math.random() < (plant ? 0.4 : 0.65);
+        if (!plant && low && lowJunk >= 2) low = false;
+        if (!plant && low) lowJunk++;
+        g.push([plant ? pickPlant() : pickJunk(), low ? LOW_Y : HIGH_Y, off]);
+        off += jd * rnd(FAST.gapLo, FAST.gapHi);
+      }
+    } else {
+      var r = Math.random(), pp = (training ? 0.5 : FAST.plant - FAST.plantDrop * p) - tempt;
+      if (r < (training ? 0.3 : 0.5)) {
+        var a = pickPlant(), b = Math.random() < 0.72 ? pickJunk() : pickPlant(a);
+        // Later in the run, fiber takes more effort: plants sit high, junk sits in your path.
+        g = Math.random() < 0.5 + 0.3 * p ? [[a, HIGH_Y], [b, LOW_Y]] : [[b, HIGH_Y], [a, LOW_Y]];
+      } else if (r < (training ? 0.65 : 0.77)) g = [[Math.random() < pp ? pickPlant() : pickJunk(), LOW_Y]];
+      else g = [[Math.random() < pp + 0.12 ? pickPlant() : pickJunk(), HIGH_Y]];
+    }
+    var last = 0;
     g.forEach(function (it) {
-      st.foods.push({ id: it[0], x: x, y: it[1], g: i, ph: Math.random() * TAU, eaten: false });
+      last = it[2] || 0;
+      st.foods.push({ id: it[0], x: x + last, y: it[1], g: i, ph: Math.random() * TAU, eaten: false });
     });
-    if (training) st.nextSpawn += rnd(185, 225);
-    else st.nextSpawn += Math.max(150, (122 + 73 * p) * (i < 3 ? 1.9 : (1.55 - 0.5 * p) * rnd(0.9, 1.2)));
+    if (training) st.nextSpawn = x + rnd(185, 225);
+    else st.nextSpawn = x + last + Math.max(150, v * (i < 3 ? 1.8 : (FAST.rest - FAST.restDrop * p) * rnd(0.9, 1.15)));
   }
 
   /* ---------------- messages ---------------- */
@@ -225,9 +277,42 @@
     if (!st.msg && st.msgs.length) st.msg = st.msgs.shift();
   }
 
+  /* ---------------- daily goals ---------------- */
+  function newGoal(day) {
+    var type = (training ? GOALS.train : GOALS.fast)[day - 1];
+    if (!type) return null;
+    var g = { type: type, need: GOALS.need[training ? 'train' : 'fast'][type], got: 0, done: false, seen: {}, group: null, pulse: 0 };
+    if (type === 'feed') {
+      // Ask for the group that is lowest right now.
+      var best = null;
+      TAXA.forEach(function (t) {
+        if (t.id === 'bilophila' || t.id === st.lastFeed) return;
+        if (!best || st.sim.a[t.id] < st.sim.a[best.id]) best = t;
+      });
+      g.group = best.id; st.lastFeed = best.id;
+    }
+    st.goalsN++;
+    return g;
+  }
+  function goalText(g) {
+    if (g.done) return 'Goal done';
+    if (g.type === 'feed') return 'Feed ' + S.TAXON_BY_ID[g.group].short;
+    if (g.type === 'dodge') return 'Skip junk';
+    return 'Different plants';
+  }
+  function goalStep(g) {
+    if (!g || g.done) return;
+    g.got++; g.pulse = 1;
+    if (g.got >= g.need) {
+      g.done = true; st.stars++; sfx.star();
+      st.floats.push({ text: 'Goal done', x: CHAR_X + 46, y: 86, t: 0, col: '#FFD86B', star: true });
+    }
+  }
+
   /* ---------------- training lessons ---------------- */
   function mainNutrient(food) {
     var best = 0, main = null, k;
+    if (food.main) return food.main;
     for (k in food.n) if (food.n[k] > best) { best = food.n[k]; main = k; }
     return main;
   }
@@ -245,8 +330,10 @@
         text: 'Zoomed in a few thousand times. Each shape is a group of microbes. The bars show how big each group is.' },
       { hole: 'health', card: 'world', title: 'Your health follows your gut', min: 0.7,
         text: 'It moves slowly. One snack changes little. A week of habits changes a lot.' },
+      { hole: 'stomach', card: 'world', title: 'Your stomach is small', min: 0.7,
+        text: 'It fills as you eat and empties as you run. Keep it out of the red at both ends. So choose what your microbes need.' },
       { hole: 'world', card: 'gut', title: 'Tap to jump', min: 0.7, cta: 'Tap to start running',
-        text: 'Jump to grab a food up high, or to hop over one on the ground. Each new kind of food pauses the game so you can watch your gut.' }
+        text: 'Jump to grab a food up high, or to hop over one on the ground. The badge on each food shows the microbe it feeds.' }
     ] };
   }
   // In training, a first-time event pauses the game and explains itself.
@@ -328,12 +415,12 @@
         'Butyrate is flowing. It fuels your gut lining.', '#FFD86B', { taxa: ['faecali', 'roseburia'], mark: 'lining' });
     }
     if (sim.B < 0.4) f.but = false;
-    if (sim.rich === TAXA.length && sim.D > 0.88 && !f.rich && st.t > 14) {
+    if (sim.fed === TAXA.length && !f.rich && st.t > 14) {
       f.rich = true;
-      tell('rich', 'All 8 groups are active', 'Different fibers feed different microbes. A varied plant diet keeps them all going. That is diversity.',
-        'All 8 groups are active. That is a diverse gut.', '#8FF0DC', {});
+      tell('rich', 'All 8 groups are fed', 'Different fibers feed different microbes. A varied plant diet keeps them all going. That is diversity.',
+        'All 8 groups are fed. That is a diverse gut.', '#8FF0DC', {});
     }
-    if (sim.rich < TAXA.length - 1) f.rich = false;
+    if (sim.fed < TAXA.length - 1) f.rich = false;
     TAXA.forEach(function (t) {
       var q = a[t.id] < QUIET;
       if (q && !st.quiet[t.id] && t.id !== 'lacto' && t.id !== 'bilophila' && st.t - st.lastQuiet > 6) {
@@ -343,6 +430,19 @@
       }
       st.quiet[t.id] = q;
     });
+    if (st.stomach >= STOMACH.full && !f.full) {
+      f.full = true;
+      tell('full', 'Your stomach is full', 'Eating more now only hurts your health. Skip foods until it empties. Save room for what your microbes need.',
+        st.told.full ? '' : 'Stomach full. Skip foods until it empties.', '#FFB02E', { hole: 'stomach' });
+      st.told.full = true;
+    }
+    if (st.stomach < STOMACH.full - 12) f.full = false;
+    if (st.stomach < STOMACH.hungry && !f.hungry) {
+      f.hungry = true;
+      tell('hungry', 'You are running on empty', 'Skipping everything does not work either. You and your microbes both need food.',
+        'You are running on empty. Eat something.', '#FF8A7A', { hole: 'stomach' });
+    }
+    if (st.stomach > STOMACH.hungry + 12) f.hungry = false;
     if (training && !st.evTaught.health && Math.abs(sim.H - st.H0) > 7) {
       var up = sim.H > st.H0;
       tell('health', up ? 'Your health is rising' : 'Your health is dropping',
@@ -361,8 +461,14 @@
   }
 
   function eat(f, sx) {
-    var food = S.FOOD_BY_ID[f.id], main = mainNutrient(food);
+    var food = S.FOOD_BY_ID[f.id], main = mainNutrient(food), gl = st.goal;
     f.eaten = true;
+    st.stomach = Math.min(STOMACH.max, st.stomach + food.fill);
+    if (st.stomach > STOMACH.full) {
+      // Eating past full. Nothing stops you, but it costs health.
+      st.fullN++; sfx.bump();
+      st.floats.push({ text: st.stomach > 100 ? 'Stuffed' : 'Full', x: CHAR_X + 26, y: st.ch.y + 62, t: 0, col: st.stomach > 100 ? '#FF7A6B' : '#FFB02E' });
+    }
     st.pops.push({ id: f.id, x: sx, y: f.y, t: 0 });
     st.fx.push({ x: sx, y: f.y, t: 0, col: food.kind === 'junk' ? '#FF8A7A' : food.kind === 'ferment' ? '#FFD86B' : '#5BF0A5' });
     if (training && st.mode === 'play' && !st.taught[main]) {
@@ -371,13 +477,17 @@
     } else st.digest.push({ food: food, t: 1.0 });
     st.eaten[f.id] = (st.eaten[f.id] || 0) + 1;
     st.toast = { food: food, t: 0 };
+    if (gl && !gl.done) {
+      if (gl.type === 'feed' && food.feeds === gl.group) goalStep(gl);
+      else if (gl.type === 'variety' && food.kind !== 'junk' && !gl.seen[food.id]) { gl.seen[food.id] = true; goalStep(gl); }
+    }
     if (food.kind === 'junk') sfx.junk(); else if (food.kind === 'ferment') sfx.live(); else sfx.good();
   }
 
   function arrive(food, quiet) {
     var g = L.gut, u = L.u, z = zone(), cx = rnd(0.25, 0.75) * g.w, k, i, main = mainNutrient(food);
     // Training has about half as many foods per day, so each one counts for more.
-    st.sim.eat(food, 0, training ? 1.4 : 1);
+    st.sim.eat(food, 0, training ? 1.4 : FAST.dose);
     st.ripples.push({ x: cx, y: L.lumTop + 4 * u, t: 0, col: NUT[main].color });
     for (k in food.n) {
       var n = Math.round(food.n[k] * 7);
@@ -426,10 +536,20 @@
     var wdt = dt * st.ts;
     st.t += dt;
     var day = Math.min(DAYS, Math.floor(st.t / DAY_LEN) + 1);
-    if (day !== st.day && st.mode === 'play') { st.day = day; st.banner = { text: 'Day ' + day, t: 0 }; sfx.day(); }
-    var target = 122 + (training ? 0 : 73 * clamp(st.t / RUN_LEN, 0, 1));
+    if (day !== st.day && st.mode === 'play') {
+      st.day = day; st.banner = { text: 'Day ' + day, t: 0 }; sfx.day();
+      st.goal = newGoal(day);
+      if (st.goal) tell('goal', "Today's goal", 'Each day has one goal. Finish it to earn a star. Goals point you at what your gut needs.', '', '#FFD86B', { hole: 'goal', card: 'gut' });
+    }
+    var target = training ? 122 : fastSpeed(clamp(st.t / RUN_LEN, 0, 1));
     st.speed += (target - st.speed) * Math.min(1, dt * 1.5);
     st.dist += st.speed * wdt;
+    // Your stomach empties as you run. Empty for too long and health suffers.
+    st.stomach = Math.max(0, st.stomach - STOMACH.drain * wdt);
+    sim.hunger = clamp((STOMACH.hungry - st.stomach) / STOMACH.hungry, 0, 1);
+    sim.stuffed = clamp((st.stomach - STOMACH.full) / (STOMACH.max - STOMACH.full), 0, 1);
+    if (st.stomach < STOMACH.hungry) st.hungryT += dt;
+    if (st.goal && st.goal.pulse > 0) st.goal.pulse -= dt * 3;
     ch.phase += wdt * (9 + 3 * sim.H / 100) * Math.pow(st.speed / 122, 0.6);
     if (!ch.ground) {
       ch.vy -= GRAV * wdt; ch.y += ch.vy * wdt;
@@ -441,10 +561,14 @@
 
     for (i = st.foods.length - 1; i >= 0; i--) {
       var f = st.foods[i], sx = CHAR_X + f.x - st.dist;
-      if (!f.eaten) {
+      if (!f.eaten && !f.blocked) {
         var nx = clamp(sx, CHAR_X - 9, CHAR_X + 9), ny = clamp(f.y, ch.y + 3, ch.y + 57);
         var dx = sx - nx, dy = f.y - ny;
         if (dx * dx + dy * dy < FOOD_R * FOOD_R) eat(f, sx);
+      }
+      if (!f.eaten && !f.passed && sx < CHAR_X - 26) {
+        f.passed = true;
+        if (!f.blocked && S.FOOD_BY_ID[f.id].kind === 'junk' && st.goal && st.goal.type === 'dodge') goalStep(st.goal);
       }
       if (sx < -40 || f.eaten) st.foods.splice(i, 1);
     }
@@ -462,6 +586,7 @@
     updateGut(dt, true);
 
     if (st.toast) { st.toast.t += dt; if (st.toast.t > 1.9) st.toast = null; }
+    for (i = st.floats.length - 1; i >= 0; i--) { st.floats[i].t += dt; if (st.floats[i].t > 1.1) st.floats.splice(i, 1); }
     if (st.banner) { st.banner.t += dt; if (st.banner.t > 1.6) st.banner = null; }
 
     if (st.mode === 'play' && st.t >= RUN_LEN) {
@@ -652,9 +777,34 @@
       var f = st.foods[i], fx = CHAR_X + f.x - st.dist, fy = -GROUND - f.y + (calm ? 0 : Math.sin(st.clock * 3 + f.ph) * 1.8);
       ctx.fillStyle = 'rgba(0,0,0,0.12)';
       ctx.beginPath(); ctx.ellipse(fx, -GROUND + 4, 10 - f.y * 0.04, 2.6, 0, 0, TAU); ctx.fill();
-      ctx.fillStyle = 'rgba(255,255,255,0.55)'; ctx.beginPath(); ctx.arc(fx, fy, 19, 0, TAU); ctx.fill();
-      ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = 1.4; ctx.stroke();
+      var fd = S.FOOD_BY_ID[f.id], bt = fd.feeds ? S.TAXON_BY_ID[fd.feeds] : null, gl = st.goal;
+      // A food glows when its group is hungry, or when today's goal asks for it.
+      // You should be able to tell what your gut needs without reading the bars.
+      var need = !!bt && bt.id !== 'bilophila' && st.sim.a[bt.id] < FED;
+      var asked = !!gl && !gl.done && gl.type === 'feed' && fd.feeds === gl.group;
+      if ((need || asked) && !f.blocked) {
+        ctx.beginPath(); ctx.arc(fx, fy, 24.5 + (calm ? 0 : Math.sin(st.clock * 7 + f.ph) * 1.6), 0, TAU);
+        ctx.fillStyle = asked ? 'rgba(255,216,107,0.6)' : A.rgba(bt.color, 0.55); ctx.fill();
+      }
+      ctx.globalAlpha = f.blocked ? 0.45 : 1;
+      ctx.fillStyle = 'rgba(255,255,255,0.6)'; ctx.beginPath(); ctx.arc(fx, fy, 19, 0, TAU); ctx.fill();
+      ctx.strokeStyle = bt ? bt.color : 'rgba(255,255,255,0.9)'; ctx.lineWidth = bt ? 2.4 : 1.4; ctx.stroke();
       ctx.drawImage(spr.food[f.id], fx - 22, fy - 22, 44, 44);
+      // badge: the microbe this food feeds most
+      ctx.beginPath(); ctx.arc(fx + 14, fy + 14, 10, 0, TAU); ctx.fillStyle = '#24173A'; ctx.fill();
+      ctx.strokeStyle = bt ? bt.color : '#9A93A8'; ctx.lineWidth = 1.7; ctx.stroke();
+      if (bt) ctx.drawImage(spr.mic[bt.id][1], fx + 14 - 12, fy + 14 - 12, 24, 24);
+      else {
+        ctx.strokeStyle = '#9A93A8'; ctx.lineWidth = 2.2; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(fx + 10, fy + 10); ctx.lineTo(fx + 18, fy + 18); ctx.moveTo(fx + 18, fy + 10); ctx.lineTo(fx + 10, fy + 18); ctx.stroke();
+      }
+      if (need && !f.blocked) {
+        // the same "hungry" mark the group wears in the gut view
+        ctx.beginPath(); ctx.arc(fx - 14, fy - 14, 6.2, 0, TAU); ctx.fillStyle = '#FFB02E'; ctx.fill();
+        ctx.strokeStyle = '#2A1B3D'; ctx.lineWidth = 1; ctx.stroke();
+        ctx.fillStyle = '#2A1B3D'; ctx.fillRect(fx - 15, fy - 17.6, 2, 4.6); ctx.fillRect(fx - 15, fy - 12, 2, 2);
+      }
+      ctx.globalAlpha = 1;
     }
     // a quick burst where a food was eaten
     ctx.lineCap = 'round';
@@ -681,6 +831,16 @@
       var ex = pp.x + (CHAR_X + 9 - pp.x) * k, ey = -GROUND - (pp.y + (ch.y + 55 - pp.y) * k);
       ctx.globalAlpha = 1 - k * 0.5;
       ctx.drawImage(spr.food[pp.id], ex - 22 * (1 - k * 0.7), ey - 22 * (1 - k * 0.7), 44 * (1 - k * 0.7), 44 * (1 - k * 0.7));
+      ctx.globalAlpha = 1;
+    }
+    // words that float up: "Full", "Goal done"
+    for (i = 0; i < st.floats.length; i++) {
+      var fl = st.floats[i], flk = fl.t / 1.1, fly = -GROUND - fl.y - 26 * (1 - (1 - flk) * (1 - flk));
+      ctx.globalAlpha = clamp((1.1 - fl.t) / 0.3, 0, 1);
+      ctx.font = fontD(900, 13); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.lineWidth = 3.5; ctx.strokeStyle = 'rgba(27,18,48,0.85)'; ctx.lineJoin = 'round';
+      ctx.strokeText(fl.text, fl.x, fly); ctx.fillStyle = fl.col; ctx.fillText(fl.text, fl.x, fly);
+      if (fl.star) star5(fl.x - ctx.measureText(fl.text).width / 2 - 9, fly, 6, fl.col);
       ctx.globalAlpha = 1;
     }
     ctx.restore();
@@ -721,7 +881,7 @@
 
     // health
     var bh = 22 * u, bw = Math.min(w.w * 0.48, 220 * u), x = w.x + pad, y = w.y + pad + 4 * u, h = st.shownH;
-    L.healthRect = { x: x - 6 * u, y: y - 6 * u, w: bw + 58 * u, h: bh + 26 * u };
+    L.healthRect = { x: x - 6 * u, y: y - 6 * u, w: bw + 58 * u, h: bh + 11 * u };
     pill(x, y, bw, bh, 'rgba(27,18,48,0.6)');
     var iw = (bw - bh - 4 * u) * clamp(h / 100, 0.04, 1);
     pill(x + bh, y + 3.5 * u, Math.max(iw, bh - 7 * u), bh - 7 * u, healthColor(h));
@@ -740,8 +900,27 @@
       ctx.strokeStyle = 'rgba(27,18,48,0.75)'; ctx.lineWidth = 2.5 * u; ctx.stroke();
       ctx.fillStyle = d > 0 ? '#5BF0A5' : '#FF7A6B'; ctx.fill();
     }
-    ctx.font = font(800, 11.5 * u); ctx.lineWidth = 3 * u; ctx.strokeStyle = 'rgba(27,18,48,0.7)';
-    ctx.strokeText('Health', x + bh, y + bh + 9 * u); ctx.fillStyle = '#FFFFFF'; ctx.fillText('Health', x + bh, y + bh + 9 * u);
+    // stomach: safe in the middle, red at both ends
+    var sy = y + bh + 5 * u, sh = 16 * u, sv = st.stomach, isFull = sv >= STOMACH.full, isStuffed = sv > 100, isHungry = sv < STOMACH.hungry;
+    L.stomachRect = { x: x - 6 * u, y: sy - 5 * u, w: bw + 62 * u, h: sh + 10 * u };
+    pill(x, sy, bw, sh, 'rgba(27,18,48,0.6)');
+    var inW = bw - 6 * u, inX = x + 3 * u, inY = sy + 3 * u, inH = sh - 6 * u, hx0 = inW * STOMACH.hungry / STOMACH.max, fx0 = inW * STOMACH.full / STOMACH.max;
+    ctx.save();
+    A.rr(ctx, inX, inY, inW, inH, inH / 2); ctx.clip();
+    ctx.fillStyle = 'rgba(255,90,90,0.38)'; ctx.fillRect(inX, inY, hx0, inH); ctx.fillRect(inX + fx0, inY, inW - fx0, inH);
+    ctx.globalAlpha = (isStuffed || isHungry) && !calm ? 0.72 + 0.28 * Math.sin(st.clock * 9) : 1;
+    ctx.fillStyle = isStuffed || isHungry ? '#FF5A5A' : isFull ? '#FFB02E' : '#6EC1F5';
+    ctx.fillRect(inX, inY, Math.max(inW * clamp(sv / STOMACH.max, 0, 1), 3 * u), inH);
+    ctx.restore();
+    ctx.fillStyle = 'rgba(255,255,255,0.8)'; ctx.fillRect(inX + hx0 - 0.75, sy + 2.5 * u, 1.5, sh - 5 * u); ctx.fillRect(inX + fx0 - 0.75, sy + 2.5 * u, 1.5, sh - 5 * u);
+    ctx.font = font(800, 10.5 * u); ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.lineWidth = 2.6 * u; ctx.strokeStyle = 'rgba(27,18,48,0.8)'; ctx.lineJoin = 'round';
+    ctx.strokeText('Stomach', inX + hx0 + 5 * u, sy + sh / 2 + 0.5); ctx.fillStyle = '#FFFFFF'; ctx.fillText('Stomach', inX + hx0 + 5 * u, sy + sh / 2 + 0.5);
+    if (isFull || isHungry) {
+      var word = isStuffed ? 'Stuffed' : isFull ? 'Full' : 'Hungry';
+      ctx.font = fontD(800, 12.5 * u); ctx.lineWidth = 3 * u;
+      ctx.strokeText(word, x + bw + 7 * u, sy + sh / 2 + 0.5); ctx.fillStyle = isFull && !isStuffed ? '#FFC45C' : '#FF8A7A'; ctx.fillText(word, x + bw + 7 * u, sy + sh / 2 + 0.5);
+    }
+    ctx.textAlign = 'left';
 
     // day
     var label = 'Day ' + st.day + ' of ' + DAYS;
@@ -760,7 +939,7 @@
       ctx.font = fontD(800, 14.5 * u); var w1 = ctx.measureText(name).width;
       ctx.font = font(600, 12.5 * u); var w2 = ctx.measureText(key).width;
       var tw = 30 * u + w1 + 8 * u + w2 + 16 * u, th = 30 * u;
-      var cx = w.x + w.w / 2, cy = y + bh + 56 * u;
+      var cx = w.x + w.w / 2, cy = y + bh + 60 * u;
       ctx.save(); ctx.globalAlpha = al; ctx.translate(cx, cy); ctx.scale(sc, sc);
       var junk = st.toast.food.kind === 'junk';
       pill(-tw / 2, -th / 2, tw, th, '#FFFDF7', junk ? '#FF8A7A' : '#49C58B');
@@ -781,9 +960,9 @@
       ctx.restore();
     }
     // tutorial hint
-    var nf = null, i, hints = training ? HINTS_T : HINTS;
+    var nf = null, i, hints = HINTS_T;
     for (i = 0; i < st.foods.length; i++) if (CHAR_X + st.foods[i].x - st.dist > CHAR_X - 14) { nf = st.foods[i]; break; }
-    var hint = nf && nf.g < hints.length ? hints[nf.g] : (!st.jumped && st.t < 2.5 ? hints[0] : null);
+    var hint = !training ? null : nf && nf.g < hints.length ? hints[nf.g] : (!st.jumped && st.t < 2.5 ? hints[0] : null);
     if (hint && st.mode === 'play' && !st.lesson) {
       fitFont(hint, w.w - 60 * u, 800, 14.5 * u, 11 * u); ctx.textAlign = 'center';
       var hw = ctx.measureText(hint).width + 26 * u, hx = w.x + w.w / 2 + 12 * u, hy = w.y + w.h - (GROUND * L.s) / 2;
@@ -791,7 +970,46 @@
       var bob = calm ? 0 : Math.sin(st.clock * 5) * 2;
       pill(hx - hw / 2, hy - 14 * u + bob, hw, 28 * u, 'rgba(27,18,48,0.85)', '#FFD86B');
       ctx.fillStyle = '#FFFFFF'; ctx.fillText(hint, hx, hy + bob + 1);
+      L.goalRect = null;
+    } else drawGoal();
+  }
+
+  function star5(x, y, r, col) {
+    ctx.beginPath();
+    for (var i = 0; i < 10; i++) {
+      var a = -Math.PI / 2 + i * Math.PI / 5, rad = i % 2 ? r * 0.46 : r;
+      ctx.lineTo(x + Math.cos(a) * rad, y + Math.sin(a) * rad);
     }
+    ctx.closePath(); ctx.fillStyle = col; ctx.fill();
+  }
+
+  // Today's goal sits on the path, out of the way of the food.
+  function drawGoal() {
+    var gl = st.goal, w = L.world, u = L.u, i;
+    L.goalRect = null;
+    if (!gl || st.mode !== 'play') return;
+    var text = goalText(gl), h = 28 * u, cy = w.y + w.h - (GROUND * L.s) / 2, ic = gl.type === 'feed' && !gl.done ? 21 * u : 0;
+    ctx.font = font(800, 13 * u);
+    var tw = ctx.measureText(text).width, pipW = gl.need * 11 * u, starW = 36 * u;
+    var cwid = starW + ic + tw + 10 * u + pipW + 10 * u;
+    var cx = clamp(w.x + w.w / 2 + 26 * u, w.x + cwid / 2 + 6, w.x + w.w - cwid / 2 - 6), x = cx - cwid / 2, y = cy - h / 2;
+    var pulse = calm ? 0 : Math.max(0, gl.pulse || 0);
+    ctx.save();
+    if (pulse > 0) { ctx.translate(cx, cy); ctx.scale(1 + pulse * 0.09, 1 + pulse * 0.09); ctx.translate(-cx, -cy); }
+    pill(x, y, cwid, h, gl.done ? 'rgba(62,44,8,0.94)' : 'rgba(27,18,48,0.88)', gl.done ? '#FFD86B' : 'rgba(255,255,255,0.4)');
+    star5(x + 14 * u, cy, 7.5 * u, '#FFD86B');
+    ctx.textBaseline = 'middle'; ctx.textAlign = 'left'; ctx.fillStyle = '#FFD86B'; ctx.font = fontD(800, 13.5 * u);
+    ctx.fillText(st.stars, x + 23.5 * u, cy + 1);
+    var tx = x + starW;
+    if (ic) { ctx.drawImage(spr.mic[gl.group][1], tx - 4 * u, cy - ic / 2 - 2 * u, ic + 4 * u, ic + 4 * u); tx += ic; }
+    ctx.fillStyle = '#FFFFFF'; ctx.font = font(800, 13 * u); ctx.fillText(text, tx, cy + 0.5);
+    var px = tx + tw + 10 * u;
+    for (i = 0; i < gl.need; i++) {
+      ctx.beginPath(); ctx.arc(px + i * 11 * u + 4 * u, cy, (i < gl.got ? 4.2 : 3.2) * u, 0, TAU);
+      ctx.fillStyle = i < gl.got ? '#5BF0A5' : 'rgba(255,255,255,0.28)'; ctx.fill();
+    }
+    ctx.restore();
+    L.goalRect = { x: x - 6, y: y - 6, w: cwid + 12, h: h + 12 };
   }
 
   // Sound and training switches. Drawn last so they stay bright during a lesson.
@@ -976,8 +1194,8 @@
     ctx.font = fontD(800, 13 * u); ctx.fillStyle = '#FFD86B';
     ctx.fillText('Inside your gut', pad + 7 * u, 13 * u);
     ctx.textAlign = 'right'; ctx.font = font(700, 12 * u);
-    ctx.fillStyle = sim.rich >= 7 ? '#8FF0DC' : sim.rich >= 5 ? '#E9DCFF' : '#FF9B8A';
-    ctx.fillText(sim.rich + ' of ' + TAXA.length + ' groups active', g.w - pad - 7 * u, 13 * u);
+    ctx.fillStyle = sim.fed >= 7 ? '#8FF0DC' : sim.fed >= 5 ? '#E9DCFF' : '#FF9B8A';
+    ctx.fillText(sim.fed + ' of ' + TAXA.length + ' groups fed', g.w - pad - 7 * u, 13 * u);
 
     var cw = (g.w - pad * 2) / 4, ic = 19 * u;
     for (i = 0; i < TAXA.length; i++) {
@@ -991,14 +1209,23 @@
       ctx.fillText(t.short, nx, y + 7 * u);
       ctx.fillStyle = 'rgba(255,255,255,0.14)'; A.rr(ctx, nx, y + 14.5 * u, bwid, 4.6 * u, 2.3 * u); ctx.fill();
       ctx.fillStyle = t.color; A.rr(ctx, nx, y + 14.5 * u, Math.max(4.6 * u, bwid * clamp(a / 1.05, 0, 1)), 4.6 * u, 2.3 * u); ctx.fill();
+      if (t.id !== 'bilophila') { ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.fillRect(nx + bwid * FED / 1.05 - 0.75, y + 13 * u, 1.5, 7.6 * u); }
       ctx.globalAlpha = 1;
+      if (st.goal && !st.goal.done && st.goal.group === t.id) {
+        A.rr(ctx, x - 3 * u, y - 0.5 * u, cw - 1 * u, L.rowH - 1 * u, 6 * u); ctx.strokeStyle = '#FFD86B'; ctx.lineWidth = 2; ctx.stroke();
+      }
+      if (t.id !== 'bilophila' && a < FED && st.mode !== 'title') {
+        // a hungry group asks for food
+        ctx.beginPath(); ctx.arc(x + 2.5 * u, y + 4.5 * u, 5.4 * u, 0, TAU); ctx.fillStyle = '#FFB02E'; ctx.fill();
+        ctx.fillStyle = '#2A1B3D'; ctx.fillRect(x + 1.7 * u, y + 1.6 * u, 1.7 * u, 4 * u); ctx.fillRect(x + 1.7 * u, y + 6.4 * u, 1.7 * u, 1.7 * u);
+      }
       if (st.trend[t.id]) {
         var up = st.trend[t.id] > 0, ax = x + cw - 9 * u, ay = y + 16.8 * u, d = up ? -1 : 1;
         ctx.beginPath(); ctx.moveTo(ax, ay + d * 3.4 * u); ctx.lineTo(ax - 3.4 * u, ay - d * 2.6 * u); ctx.lineTo(ax + 3.4 * u, ay - d * 2.6 * u); ctx.closePath();
         ctx.fillStyle = up ? '#5BF0A5' : '#FF7A6B'; ctx.fill();
       }
     }
-    var gs = [['Diversity', clamp((sim.D - 0.5) / 0.45, 0, 1), '#3ED6B5'], ['Butyrate', sim.B, '#FFD23F'], ['Mucus', sim.M, '#8FE9F0']];
+    var gs = [['Diversity', sim.div, '#3ED6B5'], ['Butyrate', sim.B, '#FFD23F'], ['Mucus', sim.M, '#8FE9F0']];
     var gw = (g.w - pad * 2) / 3;
     for (i = 0; i < 3; i++) {
       var gx = pad + i * gw, gy = L.gaugeY + 8 * u, v = gs[i][1];
@@ -1035,6 +1262,8 @@
     if (name === 'world') return { x: w.x, y: w.y, w: w.w, h: w.h };
     if (name === 'gut') return { x: g.x, y: g.y, w: g.w, h: g.h };
     if (name === 'health') return L.healthRect || null;
+    if (name === 'stomach') return L.stomachRect || null;
+    if (name === 'goal') return L.goalRect || null;
     return null;
   }
 
@@ -1199,6 +1428,7 @@
     audioOn();
     reset('play');
     $('title').classList.remove('show'); $('end').classList.remove('show'); $('sci').classList.remove('show');
+    st.goal = newGoal(1);
     if (training) st.lessonQ.push(tourLesson());
     else { st.banner = { text: 'Day 1', t: 0 }; sfx.day(); }
   }
@@ -1207,12 +1437,17 @@
     var H = sim.H;
     if (H >= 85) return ['Rainforest gut', 'Diverse, well fed, and making plenty of butyrate.'];
     if (H >= 68) return ['Well-tended garden', 'Most of your microbes had what they needed.'];
+    if (st.fullN >= 8) return ['Overstuffed', 'You often ate past full. That left no room for what your microbes needed.'];
+    if (st.hungryT > 9) return ['Running on empty', 'You skipped too much. You and your microbes both went hungry.'];
     if (H >= 45) return ['Patchy lawn', 'Some groups were fed. Others went hungry.'];
     if (sim.a.bilophila > 0.6) return ['Bile bloom', 'Lots of fat, little fiber. One group took over.'];
-    return ['Hungry gut', 'Your microbes ran out of fiber and started on your mucus barrier.'];
+    if (sim.M < 0.5) return ['Hungry gut', 'Your microbes ran out of fiber and started on your mucus barrier.'];
+    return ['Patchy lawn', 'Too many groups went hungry.'];
   }
   function tip(sim, plantsTried, nPlant, nJunk) {
+    if (st.hungryT > 9) return 'You ran on empty for a while. Skipping every food starves you and your microbes.';
     if (sim.H >= 75 && plantsTried >= 6) return 'You fed many microbes many kinds of fiber. Variety is what builds a diverse gut.';
+    if (st.fullN >= 6) return 'You were often too full. Junk takes the most room and feeds the fewest microbes.';
     if (nJunk > nPlant) return 'Burgers are not poison. Missing fiber is the real problem. With no fiber, microbes eat the mucus that protects your gut lining.';
     if (nPlant + nJunk < 8) return 'An empty gut is a hungry gut. Microbes need a steady supply of fiber to keep making butyrate.';
     var worst = null;
@@ -1238,6 +1473,12 @@
       '<path d="' + a + '" fill="#3DDC97" fill-opacity="0.18"/><path d="' + d + '" fill="none" stroke="#1FA971" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   }
 
+  function starRow() {
+    var out = '', i;
+    for (i = 0; i < st.goalsN; i++) out += '<i class="' + (i < st.stars ? 'on' : '') + '">★</i>';
+    return out;
+  }
+
   function showEnd() {
     st.mode = 'end';
     var sim = st.sim, H = Math.round(sim.H), v = verdict(sim), nPlant = 0, nJunk = 0, tried = 0, eatenHtml = '', k;
@@ -1247,12 +1488,12 @@
       if (f.kind === 'junk') nJunk += c; else { nPlant += c; tried++; }
       eatenHtml += '<span class="ate' + (f.kind === 'junk' ? ' junk' : '') + '"><img alt="' + f.name + '" src="' + iconURL('food', f.id) + '"><b>' + c + '</b></span>';
     });
-    var gauges = [['Diversity', clamp((sim.D - 0.5) / 0.45, 0, 1), '#22B89A'], ['Butyrate', sim.B, '#E9A800'], ['Mucus barrier', sim.M, '#3BB8C9']]
+    var gauges = [['Diversity', sim.div, '#22B89A'], ['Butyrate', sim.B, '#E9A800'], ['Mucus barrier', sim.M, '#3BB8C9']]
       .map(function (g) {
         return '<div class="gauge"><span>' + g[0] + '</span><i><em style="width:' + Math.round(g[1] * 100) + '%;background:' + g[2] + '"></em></i></div>';
       }).join('');
     var taxa = TAXA.map(function (t) {
-      var a = sim.a[t.id], q = a < QUIET;
+      var a = sim.a[t.id], q = a < FED && t.id !== 'bilophila';
       return '<div class="tax' + (q ? ' quiet' : '') + '"><img alt="" src="' + iconURL('mic', t.id) + '"><div><span>' + t.name + '</span><i><em style="width:' +
         Math.round(clamp(a / 1.05, 0.03, 1) * 100) + '%;background:' + t.color + '"></em></i></div></div>';
     }).join('');
@@ -1260,9 +1501,10 @@
       '<div class="kicker">After 7 days</div>' +
       '<div class="score"><div class="ring" style="--p:' + H + ';--c:' + healthColor(H) + '"><b>' + H + '</b><small>health</small></div>' +
       '<div><h2>' + v[0] + '</h2><p>' + v[1] + '</p></div></div>' +
+      '<div class="stars" aria-label="' + st.stars + ' of ' + st.goalsN + ' daily goals">' + starRow() + '<span>' + st.stars + ' of ' + st.goalsN + ' daily goals</span></div>' +
       sparkline(st.hist) +
       '<div class="gauges">' + gauges + '</div>' +
-      '<div class="dark"><div class="lab">Your microbes · ' + sim.rich + ' of ' + TAXA.length + ' groups active</div><div class="taxa">' + taxa + '</div></div>' +
+      '<div class="dark"><div class="lab">Your microbes · ' + sim.fed + ' of ' + TAXA.length + ' groups fed</div><div class="taxa">' + taxa + '</div></div>' +
       (eatenHtml ? '<div class="lab2">What you ate</div><div class="ateRow">' + eatenHtml + '</div>' : '') +
       '<p class="tip">' + tip(sim, tried, nPlant, nJunk) + '</p>' +
       (training
@@ -1339,7 +1581,7 @@
 
   window.GutGame = {
     state: function () { return st; }, start: start, jump: jump, tap: tap, layout: function () { return L; },
-    setTraining: setTraining, training: function () { return training; },
+    setTraining: setTraining, training: function () { return training; }, FAST: FAST, STOMACH: STOMACH, GOALS: GOALS,
     step: function (sec) { for (var t = 0; t < sec; t += 1 / 30) update(1 / 30); },
     feed: function (id) { arrive(S.FOOD_BY_ID[id]); st.eaten[id] = (st.eaten[id] || 0) + 1; }
   };

@@ -168,3 +168,9 @@ p { margin: 0 0 10px; font-size: 15px; line-height: 1.45; }
   .link:hover { color: #16806B; }
   .toggle:hover { box-shadow: 0 0 0 2px rgba(34, 184, 154, 0.35); }
 }
+
+/* daily-goal stars on the result card */
+.stars { display: flex; align-items: center; gap: 2px; margin: 0 0 8px; font-size: 13px; font-weight: 800; }
+.stars i { font-style: normal; font-size: 22px; line-height: 1; color: rgba(42, 27, 61, 0.16); }
+.stars i.on { color: #F2B01E; text-shadow: 0 1px 0 rgba(120, 80, 0, 0.35); }
+.stars span { margin-left: 8px; opacity: 0.7; }

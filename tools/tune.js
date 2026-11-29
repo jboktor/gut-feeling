@@ -25,6 +25,6 @@ for (const [name, pick] of Object.entries(strategies)) {
     if (Math.abs((t % 11) - 10.9) < 1 / 60) line.push(Math.round(s.H));
   }
   const ab = TAXA.map(t => t.short.slice(0, 4) + ' ' + s.a[t.id].toFixed(2)).join('  ');
-  console.log(`${name} H by day: ${line.join(' ')} | D ${s.D.toFixed(2)} rich ${s.rich} B ${s.B.toFixed(2)} M ${s.M.toFixed(2)} I ${s.I.toFixed(2)}`);
+  console.log(`${name} H by day: ${line.join(' ')} | fed ${s.fed} rich ${s.rich} B ${s.B.toFixed(2)} M ${s.M.toFixed(2)} I ${s.I.toFixed(2)}`);
   console.log('    ' + ab);
 }

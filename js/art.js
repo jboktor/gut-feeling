@@ -321,6 +321,10 @@
         c.bezierCurveTo(-3 * s, -4 * s, -1 * s, 4 * s, 1 * s, 0); c.bezierCurveTo(2.5 * s, -3 * s, 4 * s, 2 * s, 5.5 * s, -1 * s);
         c.stroke();
         break;
+      case 'glucan':
+        c.lineWidth = 1.9 * s; c.beginPath(); c.moveTo(-5 * s, 2 * s); c.lineTo(-2 * s, -2 * s); c.lineTo(1 * s, 2 * s); c.lineTo(4.5 * s, -2 * s);
+        c.stroke();
+        break;
       case 'poly':
         c.beginPath(); c.arc(-1.8 * s, 0, 2 * s, 0, TAU); c.arc(1.8 * s, 0.6 * s, 2 * s, 0, TAU); c.fill();
         break;
