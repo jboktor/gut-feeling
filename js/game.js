@@ -106,7 +106,7 @@
     // The bottom of the gut view is tissue: lining cells on top, crypts dipping
     // into the wall, and a blood vessel. Everything above is the lumen.
     L.cellH = clamp(gut.h * 0.058, 20 * u, 27 * u);
-    L.tisH = clamp(gut.h * 0.25, 86 * u, 128 * u);
+    L.tisH = clamp(gut.h * 0.285, 96 * u, 146 * u);
     L.epiTop = gut.h - L.tisH;
     L.mucMax = gut.h * 0.11;
     L.mu = 0.86 * u;
@@ -125,37 +125,101 @@
   // Lay out the cells of the gut wall once per screen size.
   // type: C = colonocyte, GC = goblet cell, TA = dividing cell, SC = stem cell.
   // side: which way the cell's top (apical) face points.
+  // The gut wall is one smooth curve: a gently rolling surface with two crypts
+  // that differ in place, width, depth and lean. Nothing is mirrored.
+  // Lining cells are laid along the curve and stand at right angles to it.
+  // type: C = colonocyte, GC = goblet cell, TA = dividing cell, SC = stem cell.
   function buildTissue() {
-    var g = L.gut, u = L.u, E0 = L.epiTop, ch = L.cellH, cells = [], crypts = [], i, k;
-    var co = 15 * u, wd = 17 * u, depth = L.tisH - 12 * u;
-    var fr = g.w > 560 * u ? [0.2, 0.54, 0.86] : [0.27, 0.76];
-    fr.forEach(function (f) { crypts.push({ x: Math.round(g.w * f), w: co, d: depth }); });
-    var edges = [0];
-    crypts.forEach(function (c) { edges.push(c.x - co / 2 - wd, c.x + co / 2 + wd); });
-    edges.push(g.w);
-    for (i = 0; i < edges.length; i += 2) {
-      var x0 = edges[i], x1 = edges[i + 1], nc = Math.max(1, Math.round((x1 - x0) / (24 * u))), cw = (x1 - x0) / nc;
-      for (k = 0; k < nc; k++) cells.push({ x: x0 + k * cw, y: E0, w: cw, h: ch, side: 'top', type: cells.length % 3 === 1 ? 'GC' : 'C', surf: true });
+    var g = L.gut, u = L.u, E0 = L.epiTop, ch = L.cellH, avail = L.tisH - ch - 28 * u, i, k;
+    var ws = clamp(g.w / (375 * u), 1, 1.6);
+    var V = [
+      { c: g.w * 0.3, sl: 44 * u * ws, sr: 35 * u * ws, d: avail * 0.95 },
+      { c: g.w * 0.77, sl: 27 * u * ws, sr: 39 * u * ws, d: avail * 0.56 }
+    ];
+    L.valleys = V;
+    L.valY = function (x) {
+      var sum = 0, j, t;
+      for (j = 0; j < V.length; j++) { t = (x - V[j].c) / (x < V[j].c ? V[j].sl : V[j].sr); sum += V[j].d * Math.exp(-t * t); }
+      return sum;
+    };
+    L.surfY = function (x) {
+      return E0 + 11 * u + (x / g.w - 0.5) * 10 * u + 3.5 * u * Math.sin(x / (61 * u) + 0.8) + 2.2 * u * Math.sin(x / (27 * u) + 2.1);
+    };
+    L.yA = function (x) { return L.surfY(x) + L.valY(x); };
+
+    // sample the curve and measure length along it
+    var pts = [], len = 0, x, y, x0 = -40 * u, x1 = g.w + 40 * u;
+    for (x = x0; x <= x1; x += 2) {
+      y = L.yA(x);
+      if (pts.length) len += Math.sqrt((x - pts[pts.length - 1].x) * (x - pts[pts.length - 1].x) + (y - pts[pts.length - 1].y) * (y - pts[pts.length - 1].y));
+      pts.push({ x: x, y: y, s: len });
     }
-    crypts.forEach(function (c, ci) {
-      var wallH = c.d - wd, rows = Math.max(3, Math.round(wallH / (16 * u))), rh = wallH / rows, r;
-      var left = ['C', 'GC', 'C', 'TA', 'TA', 'TA'], right = ['GC', 'C', 'GC', 'TA', 'TA', 'TA'];
-      for (r = 0; r < rows; r++) {
-        var deep = r >= rows - 2;
-        cells.push({ x: c.x - co / 2 - wd, y: E0 + r * rh, w: wd, h: rh, side: 'right', type: deep ? 'TA' : left[(r + ci) % 3], top: r === 0 });
-        cells.push({ x: c.x + co / 2, y: E0 + r * rh, w: wd, h: rh, side: 'left', type: deep ? 'TA' : right[(r + ci) % 3], top: r === 0 });
+    L.wall = pts;
+    L.surfMin = 1e9; L.surfMax = -1e9;
+    for (x = 0; x <= g.w; x += 4) { y = L.surfY(x); if (y < L.surfMin) L.surfMin = y; if (y > L.surfMax) L.surfMax = y; }
+    var cur = 0;
+    function at(sv) { // point, direction and inward normal at a distance along the curve
+      sv = clamp(sv, 0, len - 0.01);
+      if (pts[cur].s > sv) cur = 0;
+      while (cur < pts.length - 2 && pts[cur + 1].s < sv) cur++;
+      var a = pts[cur], b = pts[cur + 1], f = (sv - a.s) / Math.max(1e-6, b.s - a.s);
+      var tx = b.x - a.x, ty = b.y - a.y, tl = Math.sqrt(tx * tx + ty * ty) || 1;
+      tx /= tl; ty /= tl;
+      return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, nx: -ty, ny: tx, th: Math.atan2(ty, tx) };
+    }
+    var aw = 18.5 * u, n = Math.floor(len / aw), edge = [], cells = [], ins = 2.6 * u;
+    for (i = 0; i <= n; i++) {
+      var q = at(i * aw), d6 = 6 * u;
+      // Where the wall bulges into the tissue, keep cells shorter than the bend so they never cross.
+      var bend = (at(i * aw + d6).th - at(Math.max(0, i * aw - d6)).th) / (2 * d6);
+      q.h = bend > 0 ? Math.min(ch, 0.82 / bend) : ch;
+      q.bx = q.x + q.nx * q.h; q.by = q.y + q.ny * q.h;
+      edge.push(q);
+    }
+    function toward(px, py, cx, cy, dist) {
+      var dx = cx - px, dy = cy - py, dl = Math.sqrt(dx * dx + dy * dy) || 1;
+      return [px + dx / dl * dist, py + dy / dl * dist];
+    }
+    for (i = 0; i < n; i++) {
+      var a0 = edge[i], a1 = edge[i + 1], m = at((i + 0.5) * aw), mh = (a0.h + a1.h) / 2;
+      var cx = m.x + m.nx * mh * 0.5, cy = m.y + m.ny * mh * 0.5;
+      if (cx < -22 * u || cx > g.w + 22 * u) continue;
+      // which crypt is this cell in, and how deep
+      var best = 0, frac = 0, t;
+      for (k = 0; k < V.length; k++) {
+        t = (m.x - V[k].c) / (m.x < V[k].c ? V[k].sl : V[k].sr);
+        if (Math.exp(-t * t) > frac) { frac = Math.exp(-t * t); best = k; }
       }
-      cells.push({ x: c.x - co / 2 - wd, y: E0 + wallH, w: wd, h: wd, side: 'right', type: 'TA' });
-      cells.push({ x: c.x + co / 2, y: E0 + wallH, w: wd, h: wd, side: 'left', type: 'TA' });
-      cells.push({ x: c.x - co / 2, y: E0 + wallH, w: co, h: wd, side: 'top', type: 'SC' });
-      c.lumen = { x: c.x - co / 2, y: E0 - 2, w: co, h: wallH + 2 };
-    });
-    L.cells = cells; L.crypts = crypts;
-    L.surf = []; L.tops = [];
-    cells.forEach(function (c, idx) { if (c.surf && c.type === 'C') L.surf.push(idx); if (c.surf || c.top) L.tops.push(idx); });
-    var vx = crypts.length === 3 ? (crypts[0].x + crypts[1].x) / 2 : (crypts[0].x + crypts[1].x) / 2;
-    var room = L.tisH - ch, vry = Math.min(23 * u, room * 0.3);
-    L.vessel = { x: vx, y: E0 + ch + room * 0.44, rx: vry * 1.5, ry: vry };
+      var type = frac > 0.9 ? 'SC' : frac > 0.5 ? 'TA' : (cells.length % 3 === 1 ? 'GC' : 'C');
+      // corners pulled in a little, so each cell reads as its own rounded block
+      var p0 = toward(a0.x, a0.y, cx, cy, ins * 1.35), p1 = toward(a1.x, a1.y, cx, cy, ins * 1.35);
+      var p2 = toward(a1.bx, a1.by, cx, cy, ins * 1.35), p3 = toward(a0.bx, a0.by, cx, cy, ins * 1.35);
+      var am = [m.x + m.nx * ins, m.y + m.ny * ins], bm = [m.x + m.nx * (mh - ins), m.y + m.ny * (mh - ins)];
+      cells.push({
+        type: type, surf: frac < 0.25, cx: cx, cy: cy, mx: m.x, my: m.y, nx: m.nx, ny: m.ny, h: mh, r: ins,
+        path: [p0[0], p0[1], 2 * am[0] - (p0[0] + p1[0]) / 2, 2 * am[1] - (p0[1] + p1[1]) / 2, p1[0], p1[1],
+          p2[0], p2[1], 2 * bm[0] - (p2[0] + p3[0]) / 2, 2 * bm[1] - (p2[1] + p3[1]) / 2, p3[0], p3[1]]
+      });
+    }
+    L.cells = cells;
+    L.surf = [];
+    cells.forEach(function (c, idx) { if (c.surf && c.type === 'C' && c.cx > 0 && c.cx < g.w) L.surf.push(idx); });
+
+    // Put the blood vessel where the wall leaves the most room beneath it.
+    var bestX = g.w * 0.55, bestRoom = -1, rx0 = 30 * u;
+    for (x = g.w * 0.14; x <= g.w * 0.86; x += 6) {
+      var top = Math.max(L.yA(x - rx0), L.yA(x), L.yA(x + rx0)), room = g.h - top - ch;
+      if (room > bestRoom) { bestRoom = room; bestX = x; }
+    }
+    var vry = clamp((bestRoom - 22 * u) / 2, 8 * u, 22 * u), vtop = Math.max(L.yA(bestX - vry * 1.5), L.yA(bestX), L.yA(bestX + vry * 1.5));
+    L.vessel = { x: bestX, y: vtop + ch + vry + 6 * u, rx: vry * 1.5, ry: vry };
+  }
+
+  // Top of the mucus at a given x. It rests on the surface and fills the crypts.
+  // As the barrier thins, the level sinks into the crypts too.
+  function mucAt(x) {
+    var M = st.sim.M;
+    return L.surfY(x) + (0.16 + 0.5 * (1 - M)) * L.valY(x) - L.mucMax * M;
   }
 
   var spr = { food: {}, mic: {}, bokeh: {} };
@@ -211,7 +275,7 @@
   }
 
   function zone() {
-    var u = L.u, mucTop = L.epiTop - L.mucMax * st.sim.M;
+    var u = L.u, mucTop = L.surfMin - L.mucMax * st.sim.M;
     var lo = L.lumTop + 14 * u, hi = mucTop - 9 * u;
     if (hi < lo + 40 * u) hi = lo + 40 * u;
     return { lo: lo, hi: hi, mucTop: mucTop };
@@ -236,7 +300,7 @@
     }
     else if (fromParent) { x = rnd(0.2, 0.8) * g.w; y = L.lumTop + 4 * u; }
     else { x = rnd(14 * u, g.w - 14 * u); y = rnd(z.lo, z.hi); }
-    if (tax === 'akk' && !parent) y = rnd(z.mucTop + 3 * u, L.epiTop - 8 * u);
+    if (tax === 'akk' && !parent) y = rnd(mucAt(x) + 3 * u, L.yA(x) - 8 * u);
     st.agents.push({
       tax: tax, x: x, y: y, th: Math.random() * TAU, sp: rnd(9, 19), ph: Math.random() * TAU,
       sz: rnd(0.88, 1.1), born: born, pulse: 0, dying: 0, seekT: Math.random() * 0.4, tgt: null,
@@ -719,9 +783,9 @@
         if (Math.abs(fdy) > fh) vy += (fdy - (fdy > 0 ? fh : -fh)) * 1.4;
       }
       var lo = z.lo, hi = z.hi;
-      if (ag.tax === 'akk') { hi = L.epiTop - 7 * u; lo = Math.min(z.mucTop + 3 * u, hi - 8 * u); }
-      else if (ag.tax === 'bacteroides' && sim.starve > 0.62 && ag.nib) { lo = z.mucTop - 5 * u; hi = z.mucTop + 5 * u; }
-      else if (sim.M < 0.4 && ag.nib) { hi = L.epiTop - 9 * u; }
+      if (ag.tax === 'akk') { hi = L.yA(ag.x) - 8 * u; lo = Math.min(mucAt(ag.x) + 3 * u, hi - 8 * u); }
+      else if (ag.tax === 'bacteroides' && sim.starve > 0.62 && ag.nib) { lo = mucAt(ag.x) - 5 * u; hi = lo + 10 * u; }
+      else if (sim.M < 0.4 && ag.nib) { hi = L.yA(ag.x) - 10 * u; }
       if (ag.y < lo) vy += (lo - ag.y) * 3;
       if (ag.y > hi) vy -= (ag.y - hi) * 3;
       if (ag.x < 14 * u) vx += (14 * u - ag.x) * 3;
@@ -750,12 +814,12 @@
     for (i = st.buty.length - 1; i >= 0; i--) {
       var by = st.buty[i];
       by.y += 44 * u * dt; by.x += Math.sin(st.clock * 3 + by.ph) * 8 * u * dt;
-      if (by.y >= L.epiTop + 2) {
-        // the nearest cell at the surface takes it up and burns it
-        var bi = L.tops[0], bd = 1e9;
-        for (j = 0; j < L.tops.length; j++) {
-          var tc = L.cells[L.tops[j]], dd = Math.abs(tc.x + tc.w / 2 - by.x);
-          if (dd < bd) { bd = dd; bi = L.tops[j]; }
+      if (by.y >= L.yA(by.x) - 1) {
+        // the nearest lining cell takes it up and burns it
+        var bi = 0, bd = 1e12;
+        for (j = 0; j < L.cells.length; j++) {
+          var tc = L.cells[j], dd = (tc.mx - by.x) * (tc.mx - by.x) + (tc.my - by.y) * (tc.my - by.y);
+          if (dd < bd) { bd = dd; bi = j; }
         }
         st.cellGlow[bi] = 1; st.buty.splice(i, 1);
       }
@@ -769,7 +833,7 @@
     while (st.o2Acc >= 1 && L.surf.length) {
       st.o2Acc -= 1;
       var oc = L.cells[L.surf[(Math.random() * L.surf.length) | 0]], vv = L.vessel, oa = -Math.PI * rnd(0.12, 0.88);
-      st.o2.push({ x: vv.x + Math.cos(oa) * vv.rx, y: vv.y + Math.sin(oa) * vv.ry, tx: oc.x + oc.w / 2, ty: oc.y + oc.h * 0.45, leak: false, t: 0, vx: 0 });
+      st.o2.push({ x: vv.x + Math.cos(oa) * vv.rx, y: vv.y + Math.sin(oa) * vv.ry, tx: oc.cx, ty: oc.cy, leak: false, t: 0, vx: 0 });
     }
     for (i = st.o2.length - 1; i >= 0; i--) {
       var o = st.o2[i];
@@ -1163,7 +1227,7 @@
 
   function drawGut() {
     var g = L.gut, u = L.u, sim = st.sim, i, x, E0 = L.epiTop, ox = st.ox;
-    var mucTop = E0 - L.mucMax * sim.M;
+    var mucTop = L.surfMin - L.mucMax * sim.M;
     var rad = L.land ? 0 : 20 * u;
     var lumLow = A.mixHex('#F8DFDD', '#EBA5A9', ox);
     ctx.save();
@@ -1178,12 +1242,12 @@
     // Lumen: pale and oxygen-poor when the gut is healthy.
     var lg = ctx.createLinearGradient(0, L.lumTop - 20 * u, 0, E0);
     lg.addColorStop(0, '#FEF7F4'); lg.addColorStop(1, lumLow);
-    ctx.fillStyle = lg; ctx.fillRect(0, 0, g.w, E0 + 3);
+    ctx.fillStyle = lg; ctx.fillRect(0, 0, g.w, g.h);
     if (ox > 0.04) {
       // oxygen leaking up from the lining
       var og = ctx.createLinearGradient(0, E0 - 130 * u, 0, E0);
       og.addColorStop(0, 'rgba(206,60,74,0)'); og.addColorStop(1, 'rgba(206,60,74,' + (0.5 * ox) + ')');
-      ctx.fillStyle = og; ctx.fillRect(0, E0 - 130 * u, g.w, 130 * u + 2);
+      ctx.fillStyle = og; ctx.fillRect(0, E0 - 130 * u, g.w, g.h - E0 + 130 * u);
     }
     // soft shapes beyond the focal plane
     for (i = 0; i < 6; i++) {
@@ -1201,10 +1265,13 @@
       ctx.beginPath(); ctx.arc(sx, sy, (0.6 + hash(i + 60) * 1.4) * u, 0, TAU); ctx.fill();
     }
 
-    // Gut wall: deep red, oxygen-rich tissue with a blood vessel.
+    // Gut wall: deep red, oxygen-rich tissue under one smooth curve.
     var tg = ctx.createLinearGradient(0, E0, 0, g.h);
     tg.addColorStop(0, '#AB4553'); tg.addColorStop(1, '#6A1A27');
-    ctx.fillStyle = tg; ctx.fillRect(0, E0 + 2, g.w, g.h - E0);
+    ctx.beginPath(); ctx.moveTo(L.wall[0].x, g.h + 4);
+    for (i = 0; i < L.wall.length; i += 2) ctx.lineTo(L.wall[i].x, L.wall[i].y + 2 * u);
+    ctx.lineTo(L.wall[L.wall.length - 1].x, g.h + 4); ctx.closePath();
+    ctx.fillStyle = tg; ctx.fill();
     drawVessel();
     // oxygen on its way to the lining
     for (i = 0; i < st.o2.length; i++) {
@@ -1213,11 +1280,6 @@
       ctx.beginPath(); ctx.arc(o.x, o.y, 2.3 * u, 0, TAU); ctx.fillStyle = '#FFE7E3'; ctx.fill();
       ctx.strokeStyle = 'rgba(70,14,24,0.7)'; ctx.lineWidth = 0.8; ctx.stroke();
     }
-    // crypts open into the lumen
-    L.crypts.forEach(function (c) {
-      A.rr(ctx, c.lumen.x, c.lumen.y, c.lumen.w, c.lumen.h, c.lumen.w / 2);
-      ctx.fillStyle = lumLow; ctx.fill();
-    });
 
     // food bits, with a dark edge so pale ones show
     for (i = 0; i < st.bits.length; i++) {
@@ -1242,22 +1304,19 @@
     drawAgents(false);
     ctx.setTransform(DPR, 0, 0, DPR, DPR * g.x, DPR * g.y);
 
-    // Mucus: a gel that keeps microbes off the lining. It also fills the crypts.
+    // Mucus: a gel that keeps microbes off the lining. It rests on the surface and fills the crypts.
     var rag = sim.starve * 3.2 * u;
-    function mucEdge(start) {
-      for (x = 0; x <= g.w + 8; x += 8) {
-        var my = mucTop + Math.sin(x * 0.045 + st.clock * 1.1) * 2 * u + Math.sin(x * 0.33 + st.clock * 2.3) * rag;
-        if (x === 0 && start) ctx.moveTo(x, my); else ctx.lineTo(x, my);
-      }
+    function mucY(mx) {
+      return Math.min(L.yA(mx) - 1, mucAt(mx) + Math.sin(mx * 0.045 + st.clock * 1.1) * 2 * u + Math.sin(mx * 0.33 + st.clock * 2.3) * rag);
     }
-    ctx.beginPath(); ctx.moveTo(0, E0 + 2); mucEdge(false); ctx.lineTo(g.w + 8, E0 + 2); ctx.closePath();
-    ctx.fillStyle = 'rgba(120,190,208,0.44)'; ctx.fill();
-    ctx.beginPath(); mucEdge(true);
+    ctx.beginPath(); ctx.moveTo(0, mucY(0));
+    for (x = 6; x <= g.w + 6; x += 6) ctx.lineTo(x, mucY(x));
+    for (x = g.w + 6; x >= -6; x -= 6) ctx.lineTo(x, L.yA(x) + 2 * u);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(120,190,208,0.46)'; ctx.fill();
+    ctx.beginPath(); ctx.moveTo(0, mucY(0));
+    for (x = 6; x <= g.w + 6; x += 6) ctx.lineTo(x, mucY(x));
     ctx.strokeStyle = 'rgba(52,128,150,0.85)'; ctx.lineWidth = 1.5 * u; ctx.stroke();
-    L.crypts.forEach(function (c) {
-      A.rr(ctx, c.lumen.x, c.lumen.y, c.lumen.w, c.lumen.h, c.lumen.w / 2);
-      ctx.fillStyle = 'rgba(120,190,208,' + (0.2 + 0.4 * sim.M) + ')'; ctx.fill();
-    });
     drawAgents(true);
     ctx.setTransform(DPR, 0, 0, DPR, DPR * g.x, DPR * g.y);
 
@@ -1281,22 +1340,24 @@
     ctx.globalAlpha = 1;
 
     // labels
-    var thin = sim.M < 0.42;
-    ctx.font = font(800, 11.5 * u); ctx.textAlign = 'right';
-    ctx.fillStyle = thin ? 'rgba(190,40,50,' + (calm ? 1 : 0.7 + 0.3 * Math.sin(st.clock * 7)) + ')' : '#1F5D6C';
-    var mlab = thin ? 'mucus barrier is thin' : 'mucus barrier', mly = Math.min(E0 - 7 * u, mucTop + Math.max(8 * u, (E0 - mucTop) / 2));
+    var thin = sim.M < 0.42, lx = g.w - 8 * u;
+    var mlab = thin ? 'mucus barrier is thin' : 'mucus barrier', mly = Math.min(L.yA(lx) - 7 * u, (mucAt(lx) + L.yA(lx)) / 2 + 1);
+    ctx.font = font(800, 11.5 * u); ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
     ctx.lineJoin = 'round'; ctx.lineWidth = 3 * u; ctx.strokeStyle = 'rgba(255,250,248,0.85)';
-    ctx.strokeText(mlab, g.w - 8 * u, mly); ctx.fillText(mlab, g.w - 8 * u, mly);
+    ctx.fillStyle = thin ? 'rgba(190,40,50,' + (calm ? 1 : 0.7 + 0.3 * Math.sin(st.clock * 7)) + ')' : '#1F5D6C';
+    ctx.strokeText(mlab, lx, mly); ctx.fillText(mlab, lx, mly);
     if (ox > 0.5) {
       ctx.textAlign = 'left'; ctx.fillStyle = 'rgba(176,28,42,' + (calm ? 1 : 0.7 + 0.3 * Math.sin(st.clock * 6)) + ')';
       ctx.strokeText('oxygen leaking in', 8 * u, mucTop - 12 * u); ctx.fillText('oxygen leaking in', 8 * u, mucTop - 12 * u);
     }
+    // the deepest crypt gets its name, inside the opening
+    var dv = L.valleys[0], cly = L.surfY(dv.c) + dv.d * 0.42;
+    if (sim.M > 0.3) { ctx.textAlign = 'center'; ctx.fillStyle = '#1F5D6C'; ctx.strokeText('crypt', dv.c, cly); ctx.fillText('crypt', dv.c, cly); }
     ctx.fillStyle = 'rgba(255,236,232,0.92)'; ctx.textAlign = 'left';
-    ctx.fillText('gut lining', 7 * u, E0 + L.cellH + 12 * u);
-    var lc = L.crypts[L.crypts.length - 1];
-    if (lc.x + lc.w / 2 + 17 * u + 36 * u < g.w) ctx.fillText('crypt', lc.x + lc.w / 2 + 21 * u, E0 + lc.d - 16 * u);
+    ctx.fillText('gut lining', 7 * u, g.h - 9 * u);
     ctx.textAlign = 'center';
-    ctx.fillText('blood vessel', L.vessel.x, Math.min(g.h - 7 * u, L.vessel.y + L.vessel.ry + 11 * u));
+    var vly = L.vessel.y + L.vessel.ry + 11 * u;
+    if (vly < g.h - 4 * u) ctx.fillText('blood vessel', L.vessel.x, vly);
 
     drawGutHeader();
     drawMsg();
@@ -1341,34 +1402,35 @@
   function drawCells() {
     var u = L.u, sim = st.sim, i, b, dys = clamp(st.ox * 0.85 + sim.I * 0.4, 0, 1);
     var cols = { C: A.mixHex('#F6CDD1', '#C44C59', dys), GC: A.mixHex('#FBE7E5', '#D4727B', dys), TA: A.mixHex('#EAAFB6', '#B4414E', dys), SC: A.mixHex('#DD8D97', '#A23240', dys) };
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
     for (i = 0; i < L.cells.length; i++) {
-      var c = L.cells[i], gl = Math.max(0, st.cellGlow[i] || 0);
+      var c = L.cells[i], q = c.path, gl = Math.max(0, st.cellGlow[i] || 0);
       var fill = gl > 0 ? A.mixHex(cols[c.type], '#FFD257', gl * 0.85) : cols[c.type];
-      A.rr(ctx, c.x + 0.6, c.y + 0.6, c.w - 1.2, c.h - 1.2, 5 * u);
-      ctx.fillStyle = fill; ctx.fill();
-      ctx.strokeStyle = '#4A121C'; ctx.lineWidth = 1.2; ctx.stroke();
-      var nx, ny, r = Math.min(4.3 * u, Math.min(c.w, c.h) * 0.25);
-      if (c.side === 'top') { nx = c.x + c.w / 2; ny = c.y + c.h * 0.66; }
-      else if (c.side === 'right') { nx = c.x + c.w * 0.34; ny = c.y + c.h / 2; }
-      else { nx = c.x + c.w * 0.66; ny = c.y + c.h / 2; }
       if (c.type === 'C') {
-        // brush border: the absorbing face
-        ctx.fillStyle = fill;
-        if (c.side === 'top') for (b = c.x + 3.4 * u; b < c.x + c.w - 2.4 * u; b += 3.7 * u) { ctx.beginPath(); ctx.arc(b, c.y + 0.8, 1.6 * u, Math.PI, 0); ctx.fill(); ctx.stroke(); }
-        else if (c.side === 'right') for (b = c.y + 3.4 * u; b < c.y + c.h - 2 * u; b += 3.7 * u) { ctx.beginPath(); ctx.arc(c.x + c.w - 0.8, b, 1.6 * u, -Math.PI / 2, Math.PI / 2); ctx.fill(); ctx.stroke(); }
-        else for (b = c.y + 3.4 * u; b < c.y + c.h - 2 * u; b += 3.7 * u) { ctx.beginPath(); ctx.arc(c.x + 0.8, b, 1.6 * u, Math.PI / 2, Math.PI * 1.5); ctx.fill(); ctx.stroke(); }
-      } else if (c.type === 'GC') {
-        // goblet cell: packed with mucus granules
-        ctx.fillStyle = '#FFFFFF';
-        var gx = c.side === 'top' ? c.x + c.w / 2 : c.side === 'right' ? c.x + c.w * 0.72 : c.x + c.w * 0.28;
-        var gy = c.side === 'top' ? c.y + c.h * 0.27 : c.y + c.h / 2;
-        [[-2.6, -1.4], [0, -2.2], [2.6, -1.4], [-1.4, 1.2], [1.4, 1.2]].forEach(function (p) {
-          ctx.beginPath(); ctx.arc(gx + p[0] * u, gy + p[1] * u, 1.25 * u, 0, TAU); ctx.fill();
-          ctx.strokeStyle = 'rgba(74,18,28,0.55)'; ctx.lineWidth = 0.6; ctx.stroke();
-        });
-        ctx.strokeStyle = '#4A121C'; ctx.lineWidth = 1.2;
+        // brush border: small bumps on the face toward the lumen
+        ctx.fillStyle = fill; ctx.strokeStyle = '#4A121C'; ctx.lineWidth = 1.1;
+        for (b = 0.12; b < 0.95; b += 0.19) {
+          var it = 1 - b, bx = it * it * q[0] + 2 * it * b * q[2] + b * b * q[4], by = it * it * q[1] + 2 * it * b * q[3] + b * b * q[5];
+          ctx.beginPath(); ctx.arc(bx - c.nx * (c.r + 0.4 * u), by - c.ny * (c.r + 0.4 * u), 1.7 * u, 0, TAU); ctx.fill(); ctx.stroke();
+        }
       }
-      ctx.beginPath(); ctx.arc(nx, ny, r, 0, TAU); ctx.fillStyle = '#1C0D12'; ctx.fill();
+      // A fat round-joined stroke turns the four-sided cell into a soft block.
+      ctx.beginPath(); ctx.moveTo(q[0], q[1]); ctx.quadraticCurveTo(q[2], q[3], q[4], q[5]);
+      ctx.lineTo(q[6], q[7]); ctx.quadraticCurveTo(q[8], q[9], q[10], q[11]); ctx.closePath();
+      ctx.strokeStyle = '#4A121C'; ctx.lineWidth = c.r * 2 + 1.3; ctx.stroke();
+      ctx.strokeStyle = fill; ctx.lineWidth = c.r * 2 - 1.1; ctx.stroke();
+      ctx.fillStyle = fill; ctx.fill();
+      var tx = c.ny, ty = -c.nx;
+      if (c.type === 'GC') {
+        // goblet cell: packed with mucus granules
+        var gx = c.mx + c.nx * c.h * 0.3, gy = c.my + c.ny * c.h * 0.3;
+        [[-2.6, -1.4], [0, -2.2], [2.6, -1.4], [-1.4, 1.2], [1.4, 1.2]].forEach(function (pp) {
+          ctx.beginPath(); ctx.arc(gx + (tx * pp[0] + c.nx * pp[1]) * u, gy + (ty * pp[0] + c.ny * pp[1]) * u, 1.25 * u, 0, TAU);
+          ctx.fillStyle = '#FFFFFF'; ctx.fill(); ctx.strokeStyle = 'rgba(74,18,28,0.55)'; ctx.lineWidth = 0.6; ctx.stroke();
+        });
+      }
+      ctx.beginPath(); ctx.arc(c.mx + c.nx * c.h * 0.66, c.my + c.ny * c.h * 0.66, Math.min(4.3 * u, c.h * 0.19), 0, TAU);
+      ctx.fillStyle = '#1C0D12'; ctx.fill();
     }
   }
 
@@ -1596,8 +1658,8 @@
       });
     }
     if (step.mark) {
-      var mucTop = L.epiTop - L.mucMax * st.sim.M, y0 = step.mark === 'mucus' ? mucTop - 9 * u : L.epiTop - 5 * u;
-      var mh = step.mark === 'mucus' ? L.epiTop + L.cellH + 5 * u - y0 : g.h - y0 - 3 * u;
+      var mucTop = L.surfMin - L.mucMax * st.sim.M, y0 = step.mark === 'mucus' ? mucTop - 9 * u : L.surfMin - 6 * u;
+      var mh = step.mark === 'mucus' ? L.surfMax + L.cellH + 8 * u - y0 : g.h - y0 - 3 * u;
       A.rr(ctx, 4 * u, y0, g.w - 8 * u, mh, 8 * u);
       ctx.strokeStyle = '#3A0E17'; ctx.lineWidth = 5; ctx.stroke();
       ctx.setLineDash([7 * u, 5 * u]); ctx.lineDashOffset = -st.clock * 24;
