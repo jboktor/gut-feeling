@@ -250,7 +250,7 @@
       // The lining burns butyrate with oxygen, which keeps the gut oxygen-poor.
       // With little butyrate, or with inflammation, oxygen leaks into the gut
       // (Byndloss 2017, Litvak 2018). Oxygen-sensitive groups then struggle.
-      s.ox = approach(s.ox, clamp(1.15 - 1.5 * s.B + 0.6 * s.I, 0, 1), dt, 4);
+      s.ox = approach(s.ox, clamp(1.0 - 1.6 * s.B + 0.6 * s.I, 0, 1), dt, 4);
 
       indices();
       s.Ht = healthTarget();

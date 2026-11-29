@@ -10,15 +10,15 @@
   var DAYS = 7, DAY_LEN = 11, RUN_LEN = DAYS * DAY_LEN;
   var GROUND = 40, CHAR_X = 66, GRAV = 1500, JUMP_V = 545;
   var LOW_Y = 19, HIGH_Y = 96, FOOD_R = 13;
-  var HINTS_T = ['Tap to jump and grab it', 'Stay on the ground to eat it', 'Jump over to skip it. Or eat it and see.', 'High or low? You choose'];
-  var SLOW = 0.55; // training mode runs the world in slow motion
+  var HINTS_T = ['Tap to jump and grab it', 'Stay on the ground to eat it', 'Jump over to skip it. Or eat it and see.', 'Grab one. Skip the other.'];
+  var SLOW = 0.72; // training mode runs the world in gentle slow motion
   // Full-speed difficulty, all in one place.
   var FAST = {
     v0: 135, v1: 85,            // speed on day 1, and how much it gains by day 7
     runFrom: 0.1, runRamp: 0.6, runMax: 0.4, // staggered runs: when they start, how fast they take over, their ceiling
     triple: 0.25,               // late in the week, the chance a staggered run has three foods
     gapLo: 0.5, gapHi: 0.82,    // spacing inside a run, as a share of one jump
-    rest: 1.9, restDrop: 0.55,  // seconds of breathing room between patterns, and how much is lost by day 7
+    rest: 1.55, restDrop: 0.5,  // seconds of breathing room between patterns, and how much is lost by day 7
     plant: 0.62, plantDrop: 0.14, // share of foods that are plants, and how much scarcer they get
     dose: 1.15,                 // how much one food counts for
     common: ['onion', 'banana', 'oats', 'broccoli'] // these turn up twice as often. The rest are worth saving room for.
@@ -262,7 +262,7 @@
       lesson: null, lessonQ: [], lessonCool: 0, taught: {}, evTaught: {}, H0: 0, fx: [], ripples: [],
       stomach: STOMACH.start, fullN: 0, hungryT: 0, floats: [],
       goal: null, stars: 0, goalsN: 0, lastFeed: null,
-      o2: [], o2Acc: 0, ox: 0, gfl: [], evN: 0
+      o2: [], o2Acc: 0, ox: 0, gfl: [], evN: 0, lessonN: 0, taughtN: 0, dust: [], dustAcc: 0, ate: null
     };
     st.nextSpawn = st.dist + 250;
     st.shownH = st.sim.H;
@@ -304,7 +304,7 @@
     st.agents.push({
       tax: tax, x: x, y: y, th: Math.random() * TAU, sp: rnd(9, 19), ph: Math.random() * TAU,
       sz: rnd(0.88, 1.1), born: born, pulse: 0, dying: 0, seekT: Math.random() * 0.4, tgt: null,
-      nib: Math.random() < 0.45, kx: kx, ky: ky, fis: parent ? 1 : 0
+      nib: Math.random() < 0.45, kx: kx, ky: ky, fis: parent ? 1 : 0, rot0: rnd(-0.42, 0.42)
     });
   }
   function killAgent(tax) {
@@ -342,8 +342,8 @@
     var v = fastSpeed(p), jd = 0.727 * v; // jd = how far one jump carries you
     // On a "skip junk" day there is more junk about. On a "feed" day in training, more plants.
     var gl = st.goal, tempt = !gl || gl.done ? 0 : gl.type === 'dodge' ? 0.15 : (training && gl.type === 'feed') ? -0.15 : 0;
-    if (training && i < 4) g = [[['broccoli', HIGH_Y]], [['onion', LOW_Y]], [['burger', LOW_Y]], [['apple', HIGH_Y], ['fries', LOW_Y]]][i];
-    else if (!training && i < 3) g = [[['broccoli', HIGH_Y]], [['burger', LOW_Y]], [['apple', HIGH_Y], ['fries', LOW_Y]]][i];
+    if (training && i < 4) g = [[['broccoli', HIGH_Y]], [['onion', LOW_Y]], [['burger', LOW_Y]], [['apple', HIGH_Y, 0], ['fries', LOW_Y, 92]]][i];
+    else if (!training && i < 3) g = [[['broccoli', HIGH_Y]], [['burger', LOW_Y]], [['apple', HIGH_Y, 0], ['fries', LOW_Y, 92]]][i];
     else if (!training && Math.random() < clamp((p - FAST.runFrom) * FAST.runRamp, 0, FAST.runMax)) {
       // A staggered run: two or three foods, closer together than one jump.
       // Getting the fiber and dodging the rest takes early jumps and double jumps.
@@ -357,11 +357,12 @@
       }
     } else {
       var r = Math.random(), pp = (training ? 0.5 : FAST.plant - FAST.plantDrop * p) - tempt;
-      if (r < (training ? 0.3 : 0.5)) {
+      // A stacked pair is the exception now. Most foods come one at a time.
+      if (r < (training ? 0.07 : 0.12)) {
         var a = pickPlant(), b = Math.random() < 0.72 ? pickJunk() : pickPlant(a);
         // Later in the run, fiber takes more effort: plants sit high, junk sits in your path.
         g = Math.random() < 0.5 + 0.3 * p ? [[a, HIGH_Y], [b, LOW_Y]] : [[b, HIGH_Y], [a, LOW_Y]];
-      } else if (r < (training ? 0.65 : 0.77)) g = [[Math.random() < pp ? pickPlant() : pickJunk(), LOW_Y]];
+      } else if (r < (training ? 0.55 : 0.58)) g = [[Math.random() < pp ? pickPlant() : pickJunk(), LOW_Y]];
       else g = [[Math.random() < pp + 0.12 ? pickPlant() : pickJunk(), HIGH_Y]];
     }
     var last = 0;
@@ -369,7 +370,7 @@
       last = it[2] || 0;
       st.foods.push({ id: it[0], x: x + last, y: it[1], g: i, ph: Math.random() * TAU, eaten: false });
     });
-    if (training) st.nextSpawn = x + rnd(185, 225);
+    if (training) st.nextSpawn = x + last + rnd(175, 215);
     else st.nextSpawn = x + last + Math.max(150, v * (i < 3 ? 1.8 : (FAST.rest - FAST.restDrop * p) * rnd(0.9, 1.15)));
   }
 
@@ -423,7 +424,7 @@
     }
   }
 
-  /* ---------------- training lessons ---------------- */
+  /* ---------------- tutorial lessons (the code calls this mode "training") ---------------- */
   function mainNutrient(food) {
     var best = 0, main = null, k;
     if (food.main) return food.main;
@@ -433,38 +434,33 @@
   function foodLesson(food, main) {
     return { delay: 0.27, food: food, steps: [{
       hole: 'gut', card: 'world', icon: food.id, title: food.name, chip: food.key, text: NUT[main].teach,
-      taxa: NUT[main].feeds, color: NUT[main].color, min: 2.6, cta: 'Tap to keep running'
+      taxa: NUT[main].feeds, color: NUT[main].color, min: 0.9, auto: st.taughtN++ === 0 ? 4.2 : 3.0
     }] };
   }
+  // Two taps, then you are running. Everything else is taught as it happens.
   function tourLesson() {
-    return { delay: 0.5, tour: true, steps: [
-      { hole: 'world', card: 'gut', title: 'This is you', min: 0.7,
-        text: 'You run for 7 days. Foods come your way. You choose what to eat.' },
-      { hole: 'gut', card: 'world', title: 'This is inside your gut', min: 0.7,
-        text: 'Zoomed in a few thousand times. Each shape is a group of microbes. The bars show how big each group is.' },
-      { hole: 'health', card: 'world', title: 'Your health follows your gut', min: 0.7,
-        text: 'It moves slowly. One snack changes little. A week of habits changes a lot.' },
-      { hole: 'stomach', card: 'world', title: 'Your stomach is small', min: 0.7,
-        text: 'It fills as you eat and empties as you run. Keep it out of the red at both ends. So choose what your microbes need.' },
-      { hole: 'world', card: 'gut', title: 'Tap to jump', min: 0.7, cta: 'Tap to start running',
-        text: 'Jump to grab a food up high, or to hop over one on the ground. The badge on each food shows the microbe it feeds.' }
+    return { delay: 0.4, tour: true, steps: [
+      { hole: 'world', card: 'gut', title: 'Tap to jump', min: 0.5,
+        text: 'Jump to grab a food up high. Hop over a food on the ground to skip it.' },
+      { hole: 'gut', card: 'world', title: 'Feed your gut', min: 0.5, cta: 'Tap to start running',
+        text: 'Each food feeds a different microbe. The badge shows which. Keep all 8 groups fed.' }
     ] };
   }
   // In training, a first-time event pauses the game and explains itself.
   // Otherwise it shows as a short message in the gut view.
   function tell(key, title, text, short, color, opts) {
     // At most three event pauses per run, plus the one that explains goals. More would drag.
-    if (training && st.mode === 'play' && !st.evTaught[key] && (key === 'goal' || st.evN < 3)) {
+    if (training && st.mode === 'play' && !st.evTaught[key] && (key === 'goal' || st.evN < 2)) {
       st.evTaught[key] = true;
       if (key !== 'goal') st.evN++;
-      var step = { hole: 'gut', card: 'world', title: title, text: text, color: color, taxa: [], min: 1.2, cta: 'Tap to keep running' }, k;
+      var step = { hole: 'gut', card: 'world', title: title, text: text, color: color, taxa: [], min: 0.8, auto: 3.4 }, k;
       for (k in opts) step[k] = opts[k];
       st.lessonQ.push({ delay: 0, steps: [step] });
     } else if (short) say(short, color, 2);
   }
   function openLesson(les) {
     les.i = 0; les.t = 0; les.arrived = false; les.simT = 0;
-    st.lesson = les;
+    st.lesson = les; st.lessonN++;
     sfx.lesson();
   }
   function closeLesson() {
@@ -481,8 +477,10 @@
     else closeLesson();
   }
   function updateLesson(dt) {
-    var les = st.lesson, live = false;
+    var les = st.lesson, live = false, stp = les.steps[les.i];
     les.t += dt;
+    // Most lessons close on their own. A tap only closes them sooner.
+    if (stp.auto && les.t >= stp.auto) { closeLesson(); return; }
     if (les.food) {
       if (!les.arrived && les.t >= 0.55) {
         les.arrived = true; les.simT = 2.8; les.n0 = {};
@@ -502,7 +500,7 @@
     training = !!v;
     try { localStorage.setItem('gf_train', training ? '1' : '0'); } catch (e) {}
     $('trainChk').checked = training;
-    $('startBtn').textContent = training ? 'Start training' : 'Start';
+    $('startBtn').textContent = training ? 'Start tutorial' : 'Start';
     if (!training && st) {
       closeLesson();
       st.lessonQ.forEach(function (q) { if (q.food) st.digest.push({ food: q.food, t: 0.3 }); });
@@ -524,7 +522,7 @@
         'Microbes are reaching the gut lining. It is inflamed.', '#FF8A8A', { mark: 'lining' });
     }
     if (sim.I < 0.2) f.inf = false;
-    if (sim.ox > 0.6 && !f.ox) {
+    if (sim.ox > 0.72 && st.t > 12 && !f.ox) {
       f.ox = true;
       tell('ox', 'Oxygen is leaking in', 'Your gut lining burns butyrate with oxygen. With no butyrate, oxygen leaks into the gut. Microbes that need an oxygen-free home struggle.',
         'No butyrate. Oxygen is leaking into your gut.', '#FF8A8A', { mark: 'lining' });
@@ -594,16 +592,18 @@
     if (st.stomach > STOMACH.full) {
       // Eating past full. Nothing stops you, but it costs health.
       st.fullN++; sfx.bump();
-      st.floats.push({ text: st.stomach > 100 ? 'Stuffed' : 'Full', x: CHAR_X + 26, y: st.ch.y + 62, t: 0, col: st.stomach > 100 ? '#FF7A6B' : '#FFB02E' });
+      // the stomach bar itself now says Full or Stuffed, so no extra word in the world
     }
     st.pops.push({ id: f.id, x: sx, y: f.y, t: 0 });
     st.fx.push({ x: sx, y: f.y, t: 0, col: food.kind === 'junk' ? '#FF8A7A' : food.kind === 'ferment' ? '#FFD86B' : '#5BF0A5' });
     if (training && st.mode === 'play' && !st.taught[main]) {
       st.taught[main] = true;
       st.lessonQ.unshift(foodLesson(food, main));
-    } else st.digest.push({ food: food, t: 1.0 });
+    } else {
+      st.digest.push({ food: food, t: 1.0 });
+      st.ate = { food: food, t: 0 }; // named under the health panel, a fixed spot clear of the food
+    }
     st.eaten[f.id] = (st.eaten[f.id] || 0) + 1;
-    st.toast = { food: food, t: 0 };
     if (gl && !gl.done) {
       if (gl.type === 'feed' && food.feeds === gl.group) goalStep(gl);
       else if (gl.type === 'variety' && food.kind !== 'junk' && !gl.seen[food.id]) { gl.seen[food.id] = true; goalStep(gl); }
@@ -680,7 +680,10 @@
     ch.phase += wdt * (9 + 3 * sim.H / 100) * Math.pow(st.speed / 122, 0.6);
     if (!ch.ground) {
       ch.vy -= GRAV * wdt; ch.y += ch.vy * wdt;
-      if (ch.y <= 0) { ch.y = 0; ch.vy = 0; ch.ground = true; ch.jumps = 0; ch.squash = 1; }
+      if (ch.y <= 0) {
+        ch.y = 0; ch.vy = 0; ch.ground = true; ch.jumps = 0; ch.squash = 1;
+        for (i = 0; i < 4; i++) st.dust.push({ x: CHAR_X + rnd(-12, 10), y: rnd(0, 3), t: 0, r: rnd(2.6, 4.4) });
+      }
     }
     if (ch.squash > 0) ch.squash -= dt * 6;
 
@@ -688,14 +691,14 @@
 
     for (i = st.foods.length - 1; i >= 0; i--) {
       var f = st.foods[i], sx = CHAR_X + f.x - st.dist;
-      if (!f.eaten && !f.blocked) {
+      if (!f.eaten) {
         var nx = clamp(sx, CHAR_X - 9, CHAR_X + 9), ny = clamp(f.y, ch.y + 3, ch.y + 57);
         var dx = sx - nx, dy = f.y - ny;
         if (dx * dx + dy * dy < FOOD_R * FOOD_R) eat(f, sx);
       }
       if (!f.eaten && !f.passed && sx < CHAR_X - 26) {
         f.passed = true;
-        if (!f.blocked && S.FOOD_BY_ID[f.id].kind === 'junk' && st.goal && st.goal.type === 'dodge') goalStep(st.goal);
+        if (S.FOOD_BY_ID[f.id].kind === 'junk' && st.goal && st.goal.type === 'dodge') goalStep(st.goal);
       }
       if (sx < -40 || f.eaten) st.foods.splice(i, 1);
     }
@@ -712,8 +715,12 @@
     milestones();
     updateGut(dt, true);
 
-    if (st.toast) { st.toast.t += dt; if (st.toast.t > 1.9) st.toast = null; }
-    for (i = st.floats.length - 1; i >= 0; i--) { st.floats[i].t += dt; if (st.floats[i].t > 1.1) st.floats.splice(i, 1); }
+    for (i = st.floats.length - 1; i >= 0; i--) { st.floats[i].t += dt; if (st.floats[i].t > 1.3) st.floats.splice(i, 1); }
+    if (st.ate) { st.ate.t += dt; if (st.ate.t > 1.7) st.ate = null; }
+    // dust at the runner's heels
+    st.dustAcc += wdt;
+    if (ch.ground && st.dustAcc > 0.2) { st.dustAcc = 0; st.dust.push({ x: CHAR_X - 7, y: 1.5, t: 0, r: rnd(2, 3.2) }); }
+    for (i = st.dust.length - 1; i >= 0; i--) { var du = st.dust[i]; du.t += dt; du.x -= st.speed * wdt * 0.5; if (du.t > 0.45) st.dust.splice(i, 1); }
     if (st.banner) { st.banner.t += dt; if (st.banner.t > 1.6) st.banner = null; }
 
     if (st.mode === 'play' && st.t >= RUN_LEN) {
@@ -855,9 +862,10 @@
   }
 
   /* ---------------- drawing: world ---------------- */
+  // A calm, warm sky. It shifts through the day but never shouts.
   var SKY = [
-    [0.00, '#FFB88A', '#FFE6C4'], [0.16, '#8FD2FF', '#E2F5FF'], [0.62, '#79C4FA', '#E6F7FF'],
-    [0.84, '#FF9E6B', '#FFD7A1'], [0.94, '#6A5AA0', '#F5A27C'], [1.00, '#FFB88A', '#FFE6C4']
+    [0.00, '#F9D8C2', '#FFF0E0'], [0.22, '#CFE4EA', '#FFF4E8'], [0.60, '#BFDDE8', '#FDF2E5'],
+    [0.84, '#F4C3A6', '#FFE6CF'], [0.95, '#CFA0B4', '#F8CCB6'], [1.00, '#F9D8C2', '#FFF0E0']
   ];
   function skyAt(p) {
     for (var i = 0; i < SKY.length - 1; i++) {
@@ -870,127 +878,140 @@
   }
   function hash(n) { var x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); }
 
+  // A mountain ridge with real peaks, like the San Gabriels behind Pasadena.
   function ridge(off, base, amp, f1, f2, col) {
     var VW = L.vw;
     ctx.beginPath(); ctx.moveTo(0, 0);
-    for (var x = 0; x <= VW + 6; x += 6) {
+    for (var x = 0; x <= VW + 5; x += 5) {
       var X = x + off;
-      ctx.lineTo(x, -GROUND - base - amp * (0.6 * Math.sin(X * f1) + 0.4 * Math.sin(X * f2 + 1.7)));
+      ctx.lineTo(x, -GROUND - base - amp * (0.62 * Math.abs(Math.sin(X * f1)) + 0.26 * Math.sin(X * f2 + 1.7) + 0.12 * Math.sin(X * f2 * 2.7)));
     }
-    ctx.lineTo(VW + 6, 0); ctx.closePath(); ctx.fillStyle = col; ctx.fill();
+    ctx.lineTo(VW + 5, 0); ctx.closePath(); ctx.fillStyle = col; ctx.fill();
   }
 
+  // The world is paper cut-outs in a few muted tones, so the things you act on
+  // (the runner and the food tokens, with their ink outlines) stand clear of it.
   function drawWorld() {
-    var w = L.world, s = L.s, VW = L.vw, VH = L.vh, ch = st.ch, i;
+    var w = L.world, s = L.s, VW = L.vw, VH = L.vh, ch = st.ch, i, G = -GROUND;
     var playing = st.mode === 'play' || st.mode === 'ending';
     var p = playing ? (st.t % DAY_LEN) / DAY_LEN : 0.3;
     if (st.mode === 'end') p = 0.86;
-    var sky = skyAt(p), dusk = clamp(1 - Math.abs(p - 0.93) / 0.09, 0, 1);
+    var sky = skyAt(p), sb = sky[1];
     ctx.save();
     ctx.beginPath(); ctx.rect(w.x, w.y, w.w, w.h); ctx.clip();
     var gr = ctx.createLinearGradient(0, w.y, 0, w.y + w.h - GROUND * s);
-    gr.addColorStop(0, sky[0]); gr.addColorStop(1, sky[1]);
+    gr.addColorStop(0, sky[0]); gr.addColorStop(1, sb);
     ctx.fillStyle = gr; ctx.fillRect(w.x, w.y, w.w, w.h);
     ctx.translate(w.x, w.y + w.h); ctx.scale(s, s);
 
-    // sun
-    var sunX = VW * (0.12 + 0.76 * p), sunY = -GROUND - 18 - Math.sin(Math.PI * clamp(p / 0.92, 0, 1)) * (VH - GROUND - 60);
-    ctx.fillStyle = 'rgba(255,244,200,0.35)'; ctx.beginPath(); ctx.arc(sunX, sunY, 22, 0, TAU); ctx.fill();
-    ctx.fillStyle = A.mixHex('#FFF3B0', '#FF9A5A', clamp(Math.abs(p - 0.45) * 2.4 - 0.3, 0, 1));
-    ctx.beginPath(); ctx.arc(sunX, sunY, 13, 0, TAU); ctx.fill();
+    // sun: large, soft, low in contrast
+    var sunX = VW * (0.16 + 0.7 * p), sunY = G - 36 - Math.sin(Math.PI * clamp(p / 0.94, 0, 1)) * (VH - GROUND - 100);
+    ctx.fillStyle = 'rgba(255,250,236,0.42)'; ctx.beginPath(); ctx.arc(sunX, sunY, 31, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#FFF9E8'; ctx.beginPath(); ctx.arc(sunX, sunY, 17, 0, TAU); ctx.fill();
+    for (i = 0; i < 3; i++) {
+      var span = VW + 220, cx = ((i * 171 + 60 - st.dist * (0.03 + i * 0.01)) % span + span) % span - 110;
+      A.cloudBand(ctx, cx, G - VH * 0.55 - i * 27, 72 + i * 18, 'rgba(255,255,255,0.6)');
+    }
+    ridge(st.dist * 0.045, 84, 36, 0.0085, 0.021, A.mixHex('#CDB2C3', sb, 0.52));
+    ridge(st.dist * 0.1 + 240, 54, 26, 0.0115, 0.031, A.mixHex('#B892AA', sb, 0.3));
 
-    // clouds
-    for (i = 0; i < 4; i++) {
-      var span = VW + 120, cx = ((i * 137 + 40 - st.dist * (0.05 + i * 0.012)) % span + span) % span - 60;
-      A.cloud(ctx, cx, -GROUND - VH * 0.52 - (i % 3) * 22 - 20, 0.9 + (i % 2) * 0.35, 'rgba(255,255,255,' + (0.85 - dusk * 0.3) + ')');
+    // a campus skyline: round hall, arcades, a tower, oaks, thin palms
+    var col = A.mixHex('#9C8197', sb, 0.16), lite = A.mixHex(col, sb, 0.66);
+    var off = st.dist * 0.28, pitch = 178, i0 = Math.floor(off / pitch) - 1, i1 = Math.floor((off + VW) / pitch) + 1;
+    ctx.save(); ctx.translate(0, G);
+    for (i = i0; i <= i1; i++) {
+      var r = hash(i * 7 + 3), bx = i * pitch + 60 - off;
+      if (r < 0.17) A.hall(ctx, bx + 30, col, lite);
+      else if (r < 0.4) A.arcade(ctx, bx - 10, col, lite, 5 + ((hash(i + 1) * 4) | 0));
+      else if (r < 0.54) { A.tower(ctx, bx + 8, col, lite); A.oak(ctx, bx + 60, 1.1, col); }
+      else if (r < 0.8) { A.oak(ctx, bx, 1.25, col); A.oak(ctx, bx + 40, 0.9, col); if (hash(i + 2) > 0.5) A.oak(ctx, bx + 86, 1.1, col); }
+      else { A.slimPalm(ctx, bx + 10, 78, 2, col); A.slimPalm(ctx, bx + 44, 60, -2, col); }
     }
-    ridge(st.dist * 0.07, 74, 28, 0.012, 0.029, A.mixHex('#A9B6EA', sky[1], 0.35));
-    ridge(st.dist * 0.16 + 200, 44, 15, 0.019, 0.043, A.mixHex('#8FCBB0', sky[1], 0.25));
-    ridge(st.dist * 0.3 + 500, 16, 10, 0.027, 0.061, A.mixHex('#74C984', sky[1], 0.12));
+    ctx.fillStyle = col; ctx.fillRect(0, -3.2, VW, 3.2);
+    // nearer: hedges and the odd tall palm, in sage
+    var near = A.mixHex('#6FA08D', sb, 0.14), hedge = A.mixHex('#92BFAA', sb, 0.12);
+    off = st.dist * 0.6; pitch = 146; i0 = Math.floor(off / pitch) - 1; i1 = Math.floor((off + VW) / pitch) + 1;
+    for (i = i0; i <= i1; i++) {
+      var hx = i * pitch + hash(i + 5) * 70 - off;
+      if (hash(i * 5 + 2) > 0.6) A.slimPalm(ctx, hx + 34, 92 + hash(i) * 26, calm ? 2 : Math.sin(st.clock * 0.9 + i) * 2.4, near);
+      if (hash(i * 3 + 1) > 0.42) {
+        ctx.fillStyle = hedge; ctx.beginPath();
+        ctx.arc(hx - 13, 0, 8, Math.PI, 0); ctx.arc(hx, 0, 13, Math.PI, 0); ctx.arc(hx + 15, 0, 9, Math.PI, 0); ctx.fill();
+      }
+    }
+    ctx.restore();
 
-    // palms
-    var off = st.dist * 0.55, gap = 176, i0 = Math.floor(off / gap) - 1, i1 = Math.floor((off + VW) / gap) + 1;
-    for (i = i0; i <= i1; i++) {
-      if (hash(i) < 0.22) continue;
-      var px = i * gap + hash(i + 9) * 90 - off;
-      A.palm(ctx, px, -GROUND + 2, 50 + hash(i + 3) * 30, Math.sin(st.clock * 1.1 + i) * 1.2, '#B58A63', '#3DA36A');
+    // the path
+    ctx.fillStyle = '#F1DEC2'; ctx.fillRect(0, G, VW, GROUND);
+    ctx.fillStyle = '#8FBDA8'; ctx.fillRect(0, G - 2.4, VW, 3);
+    ctx.fillStyle = '#E2C9A0'; ctx.fillRect(0, G + 0.6, VW, 2.2);
+    ctx.fillStyle = '#E8D3AF';
+    var lane = 52, l0 = Math.floor(st.dist / lane) - 1, l1 = Math.floor((st.dist + VW) / lane) + 1;
+    for (i = l0; i <= l1; i++) {
+      A.rr(ctx, i * lane - st.dist, G + 16, 20, 2.6, 1.3); ctx.fill();
+      A.rr(ctx, i * lane + 26 - st.dist, G + 29, 14, 2.2, 1.1); ctx.fill();
     }
-    // bushes
-    off = st.dist * 0.8; gap = 97; i0 = Math.floor(off / gap) - 1; i1 = Math.floor((off + VW) / gap) + 1;
-    ctx.fillStyle = '#56B56C';
-    for (i = i0; i <= i1; i++) {
-      if (hash(i * 3 + 1) < 0.4) continue;
-      var bx = i * gap + hash(i + 5) * 50 - off, bs = 0.7 + hash(i + 2) * 0.6;
-      ctx.beginPath(); ctx.arc(bx, -GROUND, 9 * bs, Math.PI, 0); ctx.arc(bx + 11 * bs, -GROUND, 7 * bs, Math.PI, 0); ctx.fill();
+    // speed lines once the pace picks up
+    var rush = clamp((st.speed * st.ts - 160) / 60, 0, 1);
+    if (rush > 0 && !calm) {
+      ctx.strokeStyle = 'rgba(255,255,255,' + (0.5 * rush) + ')'; ctx.lineWidth = 1.4; ctx.lineCap = 'round';
+      for (i = 0; i < 6; i++) {
+        var lx = VW - ((st.dist * 2.2 + i * 97) % (VW + 80)), ly = G - 26 - hash(i + 9) * (VH - GROUND - 90);
+        ctx.beginPath(); ctx.moveTo(lx, ly); ctx.lineTo(lx + 16 + 22 * rush, ly); ctx.stroke();
+      }
     }
-    // ground
-    ctx.fillStyle = '#F2DFB3'; ctx.fillRect(0, -GROUND, VW, GROUND);
-    ctx.fillStyle = '#E7CD98'; ctx.fillRect(0, -9, VW, 9);
-    ctx.fillStyle = '#62C06D'; ctx.fillRect(0, -GROUND - 1, VW, 9);
-    ctx.fillStyle = '#48A85A'; ctx.fillRect(0, -GROUND + 7, VW, 2.2);
-    ctx.fillStyle = '#DDBF86';
-    gap = 47; i0 = Math.floor(st.dist / gap) - 1; i1 = Math.floor((st.dist + VW) / gap) + 1;
-    for (i = i0; i <= i1; i++) {
-      var gx = i * gap + hash(i + 77) * 30 - st.dist;
-      ctx.beginPath(); ctx.ellipse(gx, -GROUND + 15 + hash(i) * 14, 4 + hash(i + 1) * 3, 1.5, 0, 0, TAU); ctx.fill();
+    // dust
+    for (i = 0; i < st.dust.length; i++) {
+      var du = st.dust[i], dk = du.t / 0.45;
+      ctx.fillStyle = 'rgba(214,190,150,' + (0.55 * (1 - dk)) + ')';
+      ctx.beginPath(); ctx.arc(du.x, G - du.y - dk * 5, du.r * (0.7 + dk * 0.9), 0, TAU); ctx.fill();
     }
-    ctx.strokeStyle = '#3F9A52'; ctx.lineWidth = 1.6; ctx.lineCap = 'round';
-    gap = 23; i0 = Math.floor(st.dist / gap) - 1; i1 = Math.floor((st.dist + VW) / gap) + 1;
-    for (i = i0; i <= i1; i++) {
-      if (hash(i + 31) < 0.5) continue;
-      var tx = i * gap - st.dist;
-      ctx.beginPath(); ctx.moveTo(tx, -GROUND); ctx.lineTo(tx - 2, -GROUND - 5); ctx.moveTo(tx + 2, -GROUND); ctx.lineTo(tx + 4, -GROUND - 4); ctx.stroke();
-    }
-    if (dusk > 0) { ctx.fillStyle = 'rgba(70,50,120,' + (dusk * 0.2) + ')'; ctx.fillRect(0, -VH, VW, VH); }
 
-    // foods
+    // Food tokens: a white disc with an ink edge, and a badge for the microbe it feeds.
     for (i = 0; i < st.foods.length; i++) {
-      var f = st.foods[i], fx = CHAR_X + f.x - st.dist, fy = -GROUND - f.y + (calm ? 0 : Math.sin(st.clock * 3 + f.ph) * 1.8);
-      ctx.fillStyle = 'rgba(0,0,0,0.12)';
-      ctx.beginPath(); ctx.ellipse(fx, -GROUND + 4, 10 - f.y * 0.04, 2.6, 0, 0, TAU); ctx.fill();
+      var f = st.foods[i], fx = CHAR_X + f.x - st.dist, fy = G - f.y + (calm ? 0 : Math.sin(st.clock * 3 + f.ph) * 1.6);
       var fd = S.FOOD_BY_ID[f.id], bt = fd.feeds ? S.TAXON_BY_ID[fd.feeds] : null, gl = st.goal;
-      // A food glows when its group is hungry, or when today's goal asks for it.
-      // You should be able to tell what your gut needs without reading the bars.
-      var need = !!bt && bt.id !== 'bilophila' && st.sim.a[bt.id] < FED;
-      var asked = !!gl && !gl.done && gl.type === 'feed' && fd.feeds === gl.group;
-      if ((need || asked) && !f.blocked) {
-        ctx.beginPath(); ctx.arc(fx, fy, 24.5 + (calm ? 0 : Math.sin(st.clock * 7 + f.ph) * 1.6), 0, TAU);
-        ctx.fillStyle = asked ? 'rgba(255,216,107,0.6)' : A.rgba(bt.color, 0.55); ctx.fill();
+      // Your gut asks for a food when its group is hungry, or when today's goal names it.
+      var want = (!!bt && bt.id !== 'bilophila' && st.sim.a[bt.id] < FED) || (!!gl && !gl.done && gl.type === 'feed' && fd.feeds === gl.group);
+      ctx.fillStyle = 'rgba(58,24,38,0.13)';
+      ctx.beginPath(); ctx.ellipse(fx, G + 5, 11 - f.y * 0.04, 2.8, 0, 0, TAU); ctx.fill();
+      ctx.save(); ctx.translate(fx, fy);
+      if (want) {
+        // a turning gold ring: the one clear signal for "take this"
+        if (!calm) { var pk = 1 + 0.045 * Math.sin(st.clock * 7 + f.ph); ctx.scale(pk, pk); }
+        ctx.save(); ctx.rotate(calm ? 0 : st.clock * 1.5 + f.ph);
+        ctx.setLineDash([7.5, 5.3]); ctx.strokeStyle = '#F2A900'; ctx.lineWidth = 3.2;
+        ctx.beginPath(); ctx.arc(0, 0, 24.5, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
+        ctx.restore();
       }
-      ctx.globalAlpha = f.blocked ? 0.45 : 1;
-      ctx.fillStyle = 'rgba(255,255,255,0.6)'; ctx.beginPath(); ctx.arc(fx, fy, 19, 0, TAU); ctx.fill();
-      ctx.strokeStyle = bt ? bt.color : 'rgba(255,255,255,0.9)'; ctx.lineWidth = bt ? 2.4 : 1.4; ctx.stroke();
-      ctx.drawImage(spr.food[f.id], fx - 22, fy - 22, 44, 44);
-      // badge: the microbe this food feeds most
-      ctx.beginPath(); ctx.arc(fx + 14, fy + 14, 10, 0, TAU); ctx.fillStyle = '#FFF4F0'; ctx.fill();
-      ctx.strokeStyle = bt ? A.mixHex(bt.color, '#2A0F1C', 0.25) : '#9A93A8'; ctx.lineWidth = 2; ctx.stroke();
-      if (bt) ctx.drawImage(spr.mic[bt.id][1], fx + 14 - 12, fy + 14 - 12, 24, 24);
+      ctx.fillStyle = 'rgba(58,24,38,0.18)'; ctx.beginPath(); ctx.arc(0, 2.4, 19.6, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#FFFDF8'; ctx.beginPath(); ctx.arc(0, 0, 19, 0, TAU); ctx.fill();
+      ctx.strokeStyle = A.OUT; ctx.lineWidth = 1.8; ctx.stroke();
+      ctx.drawImage(spr.food[f.id], -20.5, -20.5, 41, 41);
+      ctx.beginPath(); ctx.arc(14.5, 14.5, 10, 0, TAU);
+      ctx.fillStyle = bt ? A.mixHex(bt.color, '#FFFFFF', 0.7) : '#EEE6EA'; ctx.fill();
+      ctx.strokeStyle = A.OUT; ctx.lineWidth = 1.6; ctx.stroke();
+      if (bt) ctx.drawImage(spr.mic[bt.id][1], 3, 3, 23, 23);
       else {
-        ctx.strokeStyle = '#9A93A8'; ctx.lineWidth = 2.2; ctx.lineCap = 'round';
-        ctx.beginPath(); ctx.moveTo(fx + 10, fy + 10); ctx.lineTo(fx + 18, fy + 18); ctx.moveTo(fx + 18, fy + 10); ctx.lineTo(fx + 10, fy + 18); ctx.stroke();
+        ctx.strokeStyle = '#8E7F88'; ctx.lineWidth = 2.2; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(11, 11); ctx.lineTo(18, 18); ctx.moveTo(18, 11); ctx.lineTo(11, 18); ctx.stroke();
       }
-      if (need && !f.blocked) {
-        // the same "hungry" mark the group wears in the gut view
-        ctx.beginPath(); ctx.arc(fx - 14, fy - 14, 6.2, 0, TAU); ctx.fillStyle = '#FFB02E'; ctx.fill();
-        ctx.strokeStyle = '#2A1B3D'; ctx.lineWidth = 1; ctx.stroke();
-        ctx.fillStyle = '#2A1B3D'; ctx.fillRect(fx - 15, fy - 17.6, 2, 4.6); ctx.fillRect(fx - 15, fy - 12, 2, 2);
-      }
-      ctx.globalAlpha = 1;
+      ctx.restore();
     }
     // a quick burst where a food was eaten
     ctx.lineCap = 'round';
     for (i = 0; i < st.fx.length; i++) {
-      var fxo = st.fx[i], fk = fxo.t / 0.3, fe = 1 - (1 - fk) * (1 - fk), fxx = fxo.x, fyy = -GROUND - fxo.y;
+      var fxo = st.fx[i], fk = fxo.t / 0.3, fe = 1 - (1 - fk) * (1 - fk), fyy = G - fxo.y;
       ctx.strokeStyle = fxo.col; ctx.lineWidth = 3 * (1 - fk) + 0.6;
       for (var ray = 0; ray < 8; ray++) {
         var an = ray * TAU / 8 + 0.3, r1 = 13 + 20 * fe, r2 = r1 + 8 * (1 - fk);
-        ctx.beginPath(); ctx.moveTo(fxx + Math.cos(an) * r1, fyy + Math.sin(an) * r1); ctx.lineTo(fxx + Math.cos(an) * r2, fyy + Math.sin(an) * r2); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(fxo.x + Math.cos(an) * r1, fyy + Math.sin(an) * r1); ctx.lineTo(fxo.x + Math.cos(an) * r2, fyy + Math.sin(an) * r2); ctx.stroke();
       }
     }
     // runner
-    var cy = -GROUND - ch.y;
-    ctx.fillStyle = 'rgba(0,0,0,0.16)';
-    ctx.beginPath(); ctx.ellipse(CHAR_X, -GROUND + 4, Math.max(5, 15 - ch.y * 0.07), 3.4, 0, 0, TAU); ctx.fill();
+    var cy = G - ch.y;
+    ctx.fillStyle = 'rgba(58,24,38,0.16)';
+    ctx.beginPath(); ctx.ellipse(CHAR_X, G + 4, Math.max(5, 15 - ch.y * 0.07), 3.4, 0, 0, TAU); ctx.fill();
     ctx.save();
     ctx.translate(CHAR_X, cy);
     if (ch.squash > 0 && !calm) ctx.scale(1 + ch.squash * 0.1, 1 - ch.squash * 0.12);
@@ -999,19 +1020,23 @@
     // eaten food flies to the mouth
     for (i = 0; i < st.pops.length; i++) {
       var pp = st.pops[i], k = pp.t / 0.24;
-      var ex = pp.x + (CHAR_X + 9 - pp.x) * k, ey = -GROUND - (pp.y + (ch.y + 55 - pp.y) * k);
+      var ex = pp.x + (CHAR_X + 9 - pp.x) * k, ey = G - (pp.y + (ch.y + 55 - pp.y) * k);
       ctx.globalAlpha = 1 - k * 0.5;
       ctx.drawImage(spr.food[pp.id], ex - 22 * (1 - k * 0.7), ey - 22 * (1 - k * 0.7), 44 * (1 - k * 0.7), 44 * (1 - k * 0.7));
       ctx.globalAlpha = 1;
     }
-    // words that float up: "Full", "Goal done"
+    // words by the runner: what was eaten, "Full", "Goal done"
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
     for (i = 0; i < st.floats.length; i++) {
-      var fl = st.floats[i], flk = fl.t / 1.1, fly = -GROUND - fl.y - 26 * (1 - (1 - flk) * (1 - flk));
-      ctx.globalAlpha = clamp((1.1 - fl.t) / 0.3, 0, 1);
-      ctx.font = fontD(900, 13); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.lineWidth = 3.5; ctx.strokeStyle = 'rgba(27,18,48,0.85)'; ctx.lineJoin = 'round';
+      var fl = st.floats[i], flk = fl.t / 1.3, fly = G - fl.y - 20 * (1 - (1 - flk) * (1 - flk));
+      ctx.globalAlpha = clamp(fl.t / 0.12, 0, 1) * clamp((1.3 - fl.t) / 0.3, 0, 1);
+      ctx.font = fontD(900, 12.5); ctx.lineWidth = 3.4; ctx.strokeStyle = 'rgba(58,24,38,0.9)';
       ctx.strokeText(fl.text, fl.x, fly); ctx.fillStyle = fl.col; ctx.fillText(fl.text, fl.x, fly);
       if (fl.star) star5(fl.x - ctx.measureText(fl.text).width / 2 - 9, fly, 6, fl.col);
+      if (fl.sub) {
+        ctx.font = font(800, 10.5); ctx.lineWidth = 3;
+        ctx.strokeText(fl.sub, fl.x, fly + 12); ctx.fillStyle = '#FFE9B8'; ctx.fillText(fl.sub, fl.x, fly + 12);
+      }
       ctx.globalAlpha = 1;
     }
     ctx.restore();
@@ -1019,16 +1044,6 @@
     L.lens = { x: w.x + (CHAR_X + 2.5) * s, y: w.y + w.h + (cy - 33) * s };
   }
 
-  function drawCone() {
-    var g = L.gut, le = L.lens, x1, y1, x2, y2;
-    if (L.land) { x1 = g.x; y1 = g.y + 12; x2 = g.x; y2 = g.y + g.h - 12; }
-    else { x1 = g.x + 12; y1 = g.y; x2 = g.x + g.w - 12; y2 = g.y; }
-    ctx.beginPath(); ctx.moveTo(le.x, le.y); ctx.lineTo(x1, y1); ctx.lineTo(x2, y2); ctx.closePath();
-    ctx.fillStyle = L.land ? 'rgba(255,255,255,0.03)' : 'rgba(255,255,255,0.05)'; ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.34)'; ctx.lineWidth = 1.2; ctx.setLineDash([5, 5]);
-    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(le.x, le.y); ctx.lineTo(x2, y2); ctx.stroke();
-    ctx.setLineDash([]);
-  }
 
   /* ---------------- drawing: HUD ---------------- */
   function heart(x, y, s, col) {
@@ -1041,106 +1056,110 @@
     A.rr(ctx, x, y, w, h, h / 2); ctx.fillStyle = fill; ctx.fill();
     if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1.5; ctx.stroke(); }
   }
+  // Every HUD element sits on this one surface: dark ink, a hairline edge.
+  function panel(x, y, w, h, r, edge) {
+    A.rr(ctx, x, y, w, h, r); ctx.fillStyle = 'rgba(46,19,33,0.82)'; ctx.fill();
+    ctx.strokeStyle = edge || 'rgba(255,255,255,0.18)'; ctx.lineWidth = edge ? 1.8 : 1; ctx.stroke();
+  }
   function healthColor(h) {
     return h > 60 ? A.mixHex('#F6C445', '#3DDC97', (h - 60) / 40) : A.mixHex('#FF5A5A', '#F6C445', h / 60);
   }
 
   function drawHud() {
-    var w = L.world, u = L.u, pad = 10 * u, sim = st.sim;
+    var w = L.world, u = L.u, pad = 10 * u, sim = st.sim, i;
     if (st.mode !== 'play' && st.mode !== 'ending') return;
-    var r = 15 * u, mx = w.x + w.w - pad - r;
+    var track = 'rgba(255,255,255,0.17)';
 
-    // health
-    var bh = 22 * u, bw = Math.min(w.w * 0.48, 220 * u), x = w.x + pad, y = w.y + pad + 4 * u, h = st.shownH;
-    L.healthRect = { x: x - 6 * u, y: y - 6 * u, w: bw + 58 * u, h: bh + 11 * u };
-    pill(x, y, bw, bh, 'rgba(27,18,48,0.6)');
-    var iw = (bw - bh - 4 * u) * clamp(h / 100, 0.04, 1);
-    pill(x + bh, y + 3.5 * u, Math.max(iw, bh - 7 * u), bh - 7 * u, healthColor(h));
-    ctx.fillStyle = 'rgba(255,255,255,0.35)';
-    A.rr(ctx, x + bh + 4 * u, y + 5.2 * u, Math.max(2, iw - 8 * u), 3 * u, 1.5 * u); ctx.fill();
-    var beat = 1 + 0.08 * Math.sin(st.clock * (5 + (100 - h) * 0.06));
-    heart(x + bh * 0.52, y + bh * 0.52, 7.2 * u * beat, '#FF5E7A');
-    ctx.font = fontD(800, 16 * u); ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
-    ctx.lineWidth = 3.5 * u; ctx.strokeStyle = 'rgba(27,18,48,0.75)'; ctx.lineJoin = 'round';
-    var tx = x + bw + 7 * u, ty = y + bh / 2 + 0.5;
-    ctx.strokeText(Math.round(h), tx, ty); ctx.fillStyle = '#FFFFFF'; ctx.fillText(Math.round(h), tx, ty);
+    // Top left: the two things you manage. Health above, stomach below.
+    var px = w.x + pad, py = w.y + pad, pw = Math.min(w.w * 0.46, 178 * u), ph = 50 * u, h = st.shownH;
+    var sv = st.stomach, isFull = sv >= STOMACH.full, isStuffed = sv > 100, isHungry = sv < STOMACH.hungry, alarm = isStuffed || isHungry;
+    panel(px, py, pw, ph, 13 * u, alarm ? 'rgba(255,110,110,' + (calm ? 0.9 : 0.55 + 0.4 * Math.sin(st.clock * 9)) + ')' : null);
+    var bx = px + 30 * u, bh = 9 * u, r1 = py + 15.5 * u, r2 = py + 35 * u, hw = pw - 30 * u - 44 * u, sw = pw - 30 * u - 11 * u;
+    var beat = calm ? 1 : 1 + 0.09 * Math.sin(st.clock * (5 + (100 - h) * 0.06));
+    heart(px + 16 * u, r1 + 0.6 * u, 6 * u * beat, '#FF6B81');
+    A.rr(ctx, bx, r1 - bh / 2, hw, bh, bh / 2); ctx.fillStyle = track; ctx.fill();
+    A.rr(ctx, bx, r1 - bh / 2, Math.max(bh, hw * clamp(h / 100, 0, 1)), bh, bh / 2); ctx.fillStyle = healthColor(h); ctx.fill();
+    ctx.font = fontD(800, 15.5 * u); ctx.textBaseline = 'middle'; ctx.textAlign = 'right'; ctx.fillStyle = '#FFFFFF';
+    ctx.fillText(Math.round(h), px + pw - 10 * u, r1 + 1);
     var d = sim.Ht - sim.H;
     if (Math.abs(d) > 4) {
-      var ax = tx + ctx.measureText(Math.round(h)).width + 8 * u, up = d > 0 ? -1 : 1;
-      ctx.beginPath(); ctx.moveTo(ax, ty + up * 5 * u); ctx.lineTo(ax - 4.5 * u, ty - up * 3 * u); ctx.lineTo(ax + 4.5 * u, ty - up * 3 * u); ctx.closePath();
-      ctx.strokeStyle = 'rgba(27,18,48,0.75)'; ctx.lineWidth = 2.5 * u; ctx.stroke();
+      var ax = bx + hw + 8 * u, up = d > 0 ? -1 : 1;
+      ctx.beginPath(); ctx.moveTo(ax, r1 + up * 4 * u); ctx.lineTo(ax - 3.8 * u, r1 - up * 2.6 * u); ctx.lineTo(ax + 3.8 * u, r1 - up * 2.6 * u); ctx.closePath();
       ctx.fillStyle = d > 0 ? '#5BF0A5' : '#FF7A6B'; ctx.fill();
     }
+    L.healthRect = { x: px - 3, y: py - 3, w: pw + 6, h: 28 * u };
+
     // stomach: safe in the middle, red at both ends
-    var sy = y + bh + 5 * u, sh = 16 * u, sv = st.stomach, isFull = sv >= STOMACH.full, isStuffed = sv > 100, isHungry = sv < STOMACH.hungry;
-    L.stomachRect = { x: x - 6 * u, y: sy - 5 * u, w: bw + 62 * u, h: sh + 10 * u };
-    pill(x, sy, bw, sh, 'rgba(27,18,48,0.6)');
-    var inW = bw - 6 * u, inX = x + 3 * u, inY = sy + 3 * u, inH = sh - 6 * u, hx0 = inW * STOMACH.hungry / STOMACH.max, fx0 = inW * STOMACH.full / STOMACH.max;
+    A.stomach(ctx, px + 16 * u, r2 + 0.4 * u, 1.04 * u, '#FFFFFF');
+    var hx0 = sw * STOMACH.hungry / STOMACH.max, fx0 = sw * STOMACH.full / STOMACH.max;
     ctx.save();
-    A.rr(ctx, inX, inY, inW, inH, inH / 2); ctx.clip();
-    ctx.fillStyle = 'rgba(255,90,90,0.38)'; ctx.fillRect(inX, inY, hx0, inH); ctx.fillRect(inX + fx0, inY, inW - fx0, inH);
-    ctx.globalAlpha = (isStuffed || isHungry) && !calm ? 0.72 + 0.28 * Math.sin(st.clock * 9) : 1;
-    ctx.fillStyle = isStuffed || isHungry ? '#FF5A5A' : isFull ? '#FFB02E' : '#6EC1F5';
-    ctx.fillRect(inX, inY, Math.max(inW * clamp(sv / STOMACH.max, 0, 1), 3 * u), inH);
+    A.rr(ctx, bx, r2 - bh / 2, sw, bh, bh / 2); ctx.clip();
+    ctx.fillStyle = track; ctx.fillRect(bx, r2 - bh / 2, sw, bh);
+    ctx.fillStyle = 'rgba(255,96,96,0.45)'; ctx.fillRect(bx, r2 - bh / 2, hx0, bh); ctx.fillRect(bx + fx0, r2 - bh / 2, sw - fx0, bh);
+    ctx.fillStyle = alarm ? '#FF5A5A' : isFull ? '#FFB02E' : '#7CC8F2';
+    ctx.fillRect(bx, r2 - bh / 2, Math.max(sw * clamp(sv / STOMACH.max, 0, 1), 3 * u), bh);
     ctx.restore();
-    ctx.fillStyle = 'rgba(255,255,255,0.8)'; ctx.fillRect(inX + hx0 - 0.75, sy + 2.5 * u, 1.5, sh - 5 * u); ctx.fillRect(inX + fx0 - 0.75, sy + 2.5 * u, 1.5, sh - 5 * u);
-    ctx.font = font(800, 10.5 * u); ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.lineWidth = 2.6 * u; ctx.strokeStyle = 'rgba(27,18,48,0.8)'; ctx.lineJoin = 'round';
-    ctx.strokeText('Stomach', inX + hx0 + 5 * u, sy + sh / 2 + 0.5); ctx.fillStyle = '#FFFFFF'; ctx.fillText('Stomach', inX + hx0 + 5 * u, sy + sh / 2 + 0.5);
-    if (isFull || isHungry) {
-      var word = isStuffed ? 'Stuffed' : isFull ? 'Full' : 'Hungry';
-      ctx.font = fontD(800, 12.5 * u); ctx.lineWidth = 3 * u;
-      ctx.strokeText(word, x + bw + 7 * u, sy + sh / 2 + 0.5); ctx.fillStyle = isFull && !isStuffed ? '#FFC45C' : '#FF8A7A'; ctx.fillText(word, x + bw + 7 * u, sy + sh / 2 + 0.5);
+    ctx.fillStyle = 'rgba(255,255,255,0.9)';
+    ctx.fillRect(bx + hx0 - 0.75, r2 - bh / 2 - 1.5 * u, 1.5, bh + 3 * u); ctx.fillRect(bx + fx0 - 0.75, r2 - bh / 2 - 1.5 * u, 1.5, bh + 3 * u);
+    L.stomachRect = { x: px - 3, y: py + 24 * u, w: pw + 6, h: 29 * u };
+    // For the first few seconds the bars carry their names. Then the names step aside.
+    var na = clamp((8 - st.t) / 1.5, 0, 1);
+    if (na > 0 || isFull || isHungry) {
+      ctx.textAlign = 'left'; ctx.font = font(800, 10.5 * u); ctx.lineJoin = 'round'; ctx.lineWidth = 2.6 * u; ctx.strokeStyle = 'rgba(46,19,33,0.85)';
+      if (na > 0) { ctx.globalAlpha = na; ctx.strokeText('Health', bx + 5 * u, r1 + 0.5); ctx.fillStyle = '#FFFFFF'; ctx.fillText('Health', bx + 5 * u, r1 + 0.5); }
+      var word = isStuffed ? 'Stuffed' : isFull ? 'Full' : isHungry ? 'Hungry' : 'Stomach';
+      ctx.globalAlpha = isFull || isHungry ? 1 : na;
+      ctx.strokeText(word, bx + hx0 + 5 * u, r2 + 0.5); ctx.fillStyle = '#FFFFFF'; ctx.fillText(word, bx + hx0 + 5 * u, r2 + 0.5);
+      ctx.globalAlpha = 1;
     }
-    ctx.textAlign = 'left';
 
-    // day
-    var label = 'Day ' + st.day + ' of ' + DAYS;
-    ctx.font = fontD(800, 13 * u);
-    var lw = ctx.measureText(label).width + 20 * u, lx = mx - r - 8 * u - lw;
-    pill(lx, y, lw, bh, 'rgba(27,18,48,0.6)');
-    ctx.fillStyle = '#FFFFFF'; ctx.textAlign = 'center'; ctx.fillText(label, lx + lw / 2, ty);
-    var prog = clamp((st.t % DAY_LEN) / DAY_LEN, 0, 1);
-    ctx.fillStyle = 'rgba(27,18,48,0.35)'; A.rr(ctx, lx + 8 * u, y + bh + 4 * u, lw - 16 * u, 3.5 * u, 2 * u); ctx.fill();
-    ctx.fillStyle = '#FFD86B'; A.rr(ctx, lx + 8 * u, y + bh + 4 * u, Math.max(3, (lw - 16 * u) * prog), 3.5 * u, 2 * u); ctx.fill();
-
-    // toast
-    if (st.toast && !st.lesson) {
-      var t = st.toast.t, sc = easeOutBack(t / 0.22), al = clamp((1.9 - t) / 0.3, 0, 1);
-      var name = st.toast.food.name, key = st.toast.food.key;
-      ctx.font = fontD(800, 14.5 * u); var w1 = ctx.measureText(name).width;
-      ctx.font = font(600, 12.5 * u); var w2 = ctx.measureText(key).width;
-      var tw = 30 * u + w1 + 8 * u + w2 + 16 * u, th = 30 * u;
-      var cx = w.x + w.w / 2, cy = y + bh + 60 * u;
-      ctx.save(); ctx.globalAlpha = al; ctx.translate(cx, cy); ctx.scale(sc, sc);
-      var junk = st.toast.food.kind === 'junk';
-      pill(-tw / 2, -th / 2, tw, th, '#FFFDF7', junk ? '#FF8A7A' : '#49C58B');
-      ctx.drawImage(spr.food[st.toast.food.id], -tw / 2 + 4 * u, -13 * u, 26 * u, 26 * u);
-      ctx.textAlign = 'left'; ctx.fillStyle = '#2A1B3D'; ctx.font = fontD(800, 14.5 * u);
-      ctx.fillText(name, -tw / 2 + 33 * u, 1);
-      ctx.fillStyle = junk ? '#C2493B' : '#1F8A5B'; ctx.font = font(600, 12.5 * u);
-      ctx.fillText(key, -tw / 2 + 33 * u + w1 + 8 * u, 1);
+    // What you just ate, in a fixed spot under the panel.
+    if (st.ate && !st.lesson) {
+      var at = st.ate.t, aa = clamp(at / 0.14, 0, 1) * clamp((1.7 - at) / 0.3, 0, 1), afood = st.ate.food, junk = afood.kind === 'junk';
+      ctx.font = fontD(800, 12.5 * u); var w1 = ctx.measureText(afood.name).width;
+      ctx.font = font(700, 11.5 * u); var w2 = ctx.measureText(afood.key).width;
+      var aw = Math.min(26 * u + w1 + 6 * u + w2 + 11 * u, w.w - pad * 2), ay = py + ph + 5 * u + (calm ? 0 : (1 - clamp(at / 0.14, 0, 1)) * -6);
+      ctx.save(); ctx.globalAlpha = aa;
+      panel(px, ay, aw, 23 * u, 11.5 * u, junk ? 'rgba(255,138,122,0.85)' : 'rgba(91,240,165,0.8)');
+      ctx.drawImage(spr.food[afood.id], px + 3 * u, ay + 1.5 * u, 20 * u, 20 * u);
+      ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#FFFFFF'; ctx.font = fontD(800, 12.5 * u); ctx.fillText(afood.name, px + 25 * u, ay + 12 * u);
+      ctx.fillStyle = junk ? '#FFB3A8' : '#A6F5CB'; ctx.font = font(700, 11.5 * u); ctx.fillText(afood.key, px + 25 * u + w1 + 6 * u, ay + 12 * u);
       ctx.restore();
     }
+
+    // Top right: the week. Seven pips, one per day.
+    var sr = 15 * u, sx = w.x + w.w - pad - sr, dw = 84 * u, dh = 30 * u, dx = sx - sr - 7 * u - dw;
+    panel(dx, py, dw, dh, 12 * u);
+    ctx.font = fontD(800, 12.5 * u); ctx.textAlign = 'center'; ctx.fillStyle = '#FFFFFF';
+    ctx.fillText('Day ' + st.day + ' of ' + DAYS, dx + dw / 2, py + 10.5 * u);
+    var pg = 2.4 * u, pwid = (dw - 20 * u - pg * (DAYS - 1)) / DAYS, prog = clamp((st.t % DAY_LEN) / DAY_LEN, 0, 1);
+    for (i = 0; i < DAYS; i++) {
+      var pxx = dx + 10 * u + i * (pwid + pg), pyy = py + 20.5 * u;
+      A.rr(ctx, pxx, pyy, pwid, 4.4 * u, 2.2 * u); ctx.fillStyle = track; ctx.fill();
+      var fillw = i < st.day - 1 ? pwid : i === st.day - 1 ? Math.max(2.5, pwid * prog) : 0;
+      if (fillw > 0) { A.rr(ctx, pxx, pyy, fillw, 4.4 * u, 2.2 * u); ctx.fillStyle = '#FFD86B'; ctx.fill(); }
+    }
+
     // day banner
     if (st.banner) {
       var bt = st.banner.t, ba = clamp(bt / 0.2, 0, 1) * clamp((1.6 - bt) / 0.4, 0, 1);
-      ctx.save(); ctx.globalAlpha = ba; ctx.textAlign = 'center';
-      ctx.font = fontD(900, 38 * u); ctx.lineWidth = 7 * u; ctx.strokeStyle = 'rgba(27,18,48,0.8)';
-      var bx = w.x + w.w / 2, byy = w.y + w.h * 0.42 - (1 - easeOutBack(bt / 0.3)) * 14;
-      ctx.strokeText(st.banner.text, bx, byy); ctx.fillStyle = '#FFF4D6'; ctx.fillText(st.banner.text, bx, byy);
+      ctx.save(); ctx.globalAlpha = ba; ctx.textAlign = 'center'; ctx.lineJoin = 'round';
+      ctx.font = fontD(900, 34 * u); ctx.lineWidth = 6.5 * u; ctx.strokeStyle = 'rgba(46,19,33,0.85)';
+      var bnx = w.x + w.w / 2, bny = w.y + w.h * 0.42 - (calm ? 0 : (1 - easeOutBack(bt / 0.3)) * 14);
+      ctx.strokeText(st.banner.text, bnx, bny); ctx.fillStyle = '#FFF6E0'; ctx.fillText(st.banner.text, bnx, bny);
       ctx.restore();
     }
-    // tutorial hint
-    var nf = null, i, hints = HINTS_T;
+    // tutorial hint, or today's goal: both live on the path, clear of the action
+    var nf = null, hints = HINTS_T;
     for (i = 0; i < st.foods.length; i++) if (CHAR_X + st.foods[i].x - st.dist > CHAR_X - 14) { nf = st.foods[i]; break; }
     var hint = !training ? null : nf && nf.g < hints.length ? hints[nf.g] : (!st.jumped && st.t < 2.5 ? hints[0] : null);
     if (hint && st.mode === 'play' && !st.lesson) {
-      fitFont(hint, w.w - 60 * u, 800, 14.5 * u, 11 * u); ctx.textAlign = 'center';
-      var hw = ctx.measureText(hint).width + 26 * u, hx = w.x + w.w / 2 + 12 * u, hy = w.y + w.h - (GROUND * L.s) / 2;
-      hx = clamp(hx, w.x + hw / 2 + 6, w.x + w.w - hw / 2 - 6);
-      var bob = calm ? 0 : Math.sin(st.clock * 5) * 2;
-      pill(hx - hw / 2, hy - 14 * u + bob, hw, 28 * u, 'rgba(27,18,48,0.85)', '#FFD86B');
-      ctx.fillStyle = '#FFFFFF'; ctx.fillText(hint, hx, hy + bob + 1);
+      fitFont(hint, w.w - 60 * u, 800, 14 * u, 11 * u); ctx.textAlign = 'center';
+      var hw2 = ctx.measureText(hint).width + 26 * u, hx = w.x + w.w / 2 + 12 * u, hy = w.y + w.h - (GROUND * L.s) / 2;
+      hx = clamp(hx, w.x + hw2 / 2 + 6, w.x + w.w - hw2 / 2 - 6);
+      panel(hx - hw2 / 2, hy - 14 * u, hw2, 28 * u, 14 * u, '#FFD86B');
+      ctx.fillStyle = '#FFFFFF'; ctx.fillText(hint, hx, hy + 1);
       L.goalRect = null;
     } else drawGoal();
   }
@@ -1155,6 +1174,7 @@
   }
 
   // Today's goal sits on the path, out of the way of the food.
+  // Today's goal sits on the path, out of the way of the food.
   function drawGoal() {
     var gl = st.goal, w = L.world, u = L.u, i;
     L.goalRect = null;
@@ -1167,12 +1187,15 @@
     var pulse = calm ? 0 : Math.max(0, gl.pulse || 0);
     ctx.save();
     if (pulse > 0) { ctx.translate(cx, cy); ctx.scale(1 + pulse * 0.09, 1 + pulse * 0.09); ctx.translate(-cx, -cy); }
-    pill(x, y, cwid, h, gl.done ? 'rgba(62,44,8,0.94)' : 'rgba(27,18,48,0.88)', gl.done ? '#FFD86B' : 'rgba(255,255,255,0.4)');
+    panel(x, y, cwid, h, h / 2, gl.done ? '#FFD86B' : null);
     star5(x + 14 * u, cy, 7.5 * u, '#FFD86B');
     ctx.textBaseline = 'middle'; ctx.textAlign = 'left'; ctx.fillStyle = '#FFD86B'; ctx.font = fontD(800, 13.5 * u);
     ctx.fillText(st.stars, x + 23.5 * u, cy + 1);
     var tx = x + starW;
-    if (ic) { ctx.drawImage(spr.mic[gl.group][1], tx - 4 * u, cy - ic / 2 - 2 * u, ic + 4 * u, ic + 4 * u); tx += ic; }
+    if (ic) {
+      ctx.beginPath(); ctx.arc(tx + ic / 2 - 2 * u, cy, ic / 2 + 1.5 * u, 0, TAU); ctx.fillStyle = '#FFF4F0'; ctx.fill();
+      ctx.drawImage(spr.mic[gl.group][1], tx - 4 * u, cy - ic / 2 - 2 * u, ic + 4 * u, ic + 4 * u); tx += ic + 3 * u;
+    }
     ctx.fillStyle = '#FFFFFF'; ctx.font = font(800, 13 * u); ctx.fillText(text, tx, cy + 0.5);
     var px = tx + tw + 10 * u;
     for (i = 0; i < gl.need; i++) {
@@ -1180,14 +1203,16 @@
       ctx.fillStyle = i < gl.got ? '#5BF0A5' : 'rgba(255,255,255,0.28)'; ctx.fill();
     }
     ctx.restore();
-    L.goalRect = { x: x - 6, y: y - 6, w: cwid + 12, h: h + 12 };
+    L.goalRect = { x: x - 6, y: y - 6, w: cwid + 12 + (ic ? 3 * u : 0), h: h + 12 };
   }
 
-  // Sound and training switches. Drawn last so they stay bright during a lesson.
+  // Sound and tutorial switches. Drawn last so they stay bright during a lesson.
+  // Sound and tutorial switches. Drawn last so they stay bright during a lesson.
   function drawButtons() {
     var w = L.world, u = L.u, pad = 10 * u, r = 15 * u, mx = w.x + w.w - pad - r, my = w.y + pad + r;
     L.mute = { x: mx, y: my, r: Math.max(r + 6, 24) };
-    ctx.beginPath(); ctx.arc(mx, my, r, 0, TAU); ctx.fillStyle = 'rgba(27,18,48,0.55)'; ctx.fill();
+    ctx.beginPath(); ctx.arc(mx, my, r, 0, TAU); ctx.fillStyle = 'rgba(46,19,33,0.82)'; ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.18)'; ctx.lineWidth = 1; ctx.stroke();
     ctx.fillStyle = '#FFFFFF'; ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = 1.7 * u; ctx.lineCap = 'round';
     ctx.beginPath(); ctx.moveTo(mx - 7 * u, my - 2.6 * u); ctx.lineTo(mx - 3.5 * u, my - 2.6 * u); ctx.lineTo(mx + 0.5 * u, my - 6 * u);
     ctx.lineTo(mx + 0.5 * u, my + 6 * u); ctx.lineTo(mx - 3.5 * u, my + 2.6 * u); ctx.lineTo(mx - 7 * u, my + 2.6 * u); ctx.closePath(); ctx.fill();
@@ -1197,16 +1222,16 @@
     L.trainBtn = null;
     if (st.mode !== 'play') return;
     ctx.font = font(800, 12 * u);
-    var th = 21 * u, tw = ctx.measureText('Training').width + 52 * u;
-    var tx = w.x + w.w - pad - tw, ty = w.y + pad + 4 * u + 22 * u + 9 * u;
+    var th = 22 * u, tw = ctx.measureText('Tutorial').width + 50 * u;
+    var tx = w.x + w.w - pad - tw, ty = w.y + pad + 30 * u + 6 * u;
     var hp = Math.max(8, (44 - th) / 2);
-    L.trainBtn = { x: tx - 10, y: ty - hp, w: tw + 20, h: th + hp * 2 };
-    pill(tx, ty, tw, th, 'rgba(27,18,48,0.78)', training ? '#3DDC97' : 'rgba(255,255,255,0.35)');
-    ctx.fillStyle = '#FFFFFF'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-    ctx.fillText('Training', tx + 11 * u, ty + th / 2 + 0.5);
-    var sx = tx + tw - 35 * u, sy = ty + th / 2;
-    pill(sx, sy - 7 * u, 26 * u, 14 * u, training ? '#3DDC97' : 'rgba(255,255,255,0.3)');
-    ctx.fillStyle = '#FFFFFF'; ctx.beginPath(); ctx.arc(training ? sx + 19 * u : sx + 7 * u, sy, 5.2 * u, 0, TAU); ctx.fill();
+    L.trainBtn = { x: tx - 10, y: ty - hp + 4, w: tw + 20, h: th + hp * 2 - 4 };
+    panel(tx, ty, tw, th, th / 2, training ? 'rgba(91,240,165,0.7)' : null);
+    ctx.fillStyle = training ? '#FFFFFF' : 'rgba(255,255,255,0.72)'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillText('Tutorial', tx + 11 * u, ty + th / 2 + 0.5);
+    var sx = tx + tw - 34 * u, sy = ty + th / 2;
+    A.rr(ctx, sx, sy - 6.5 * u, 25 * u, 13 * u, 6.5 * u); ctx.fillStyle = training ? '#3DDC97' : 'rgba(255,255,255,0.28)'; ctx.fill();
+    ctx.fillStyle = '#FFFFFF'; ctx.beginPath(); ctx.arc(training ? sx + 18.5 * u : sx + 6.5 * u, sy, 4.8 * u, 0, TAU); ctx.fill();
   }
 
   /* ---------------- drawing: gut ---------------- */
@@ -1346,7 +1371,7 @@
     ctx.lineJoin = 'round'; ctx.lineWidth = 3 * u; ctx.strokeStyle = 'rgba(255,250,248,0.85)';
     ctx.fillStyle = thin ? 'rgba(190,40,50,' + (calm ? 1 : 0.7 + 0.3 * Math.sin(st.clock * 7)) + ')' : '#1F5D6C';
     ctx.strokeText(mlab, lx, mly); ctx.fillText(mlab, lx, mly);
-    if (ox > 0.5) {
+    if (ox > 0.6) {
       ctx.textAlign = 'left'; ctx.fillStyle = 'rgba(176,28,42,' + (calm ? 1 : 0.7 + 0.3 * Math.sin(st.clock * 6)) + ')';
       ctx.strokeText('oxygen leaking in', 8 * u, mucTop - 12 * u); ctx.fillText('oxygen leaking in', 8 * u, mucTop - 12 * u);
     }
@@ -1444,7 +1469,7 @@
       if (ag.dying) { k *= 1 - ag.dying / 1.1; al *= 1 - ag.dying / 1.1; }
       // a dividing cell stretches, then snaps back as the halves part
       var st2 = ag.fis > 0 ? Math.sin(Math.PI * clamp(ag.fis, 0, 1)) : 0, kx = k * (1 + 0.42 * st2), ky = k * (1 - 0.16 * st2);
-      var w = Math.sin(st.clock * 1.4 + ag.ph) * 0.3, c = Math.cos(w), sn = Math.sin(w);
+      var w = (ag.rot0 || 0) + Math.sin(st.clock * 1.4 + ag.ph) * 0.2, c = Math.cos(w), sn = Math.sin(w);
       ctx.setTransform(DPR * c * kx, DPR * sn * kx, -DPR * sn * ky, DPR * c * ky, DPR * (g.x + ag.x), DPR * (g.y + ag.y));
       ctx.globalAlpha = al;
       ctx.drawImage(spr.mic[ag.tax][ag.dying ? 0 : mood + 1], -size / 2, -size / 2, size, size);
@@ -1538,7 +1563,7 @@
   function drawCard(les, step) {
     var u = L.u, g = L.gut, w = L.world, inGut = step.card === 'gut';
     var reg = inGut ? { x: g.x, y: g.y + L.lumTop, w: g.w, h: L.epiTop - L.lumTop }
-                    : { x: w.x, y: w.y + 71 * u, w: w.w, h: w.h - 71 * u };
+                    : { x: w.x, y: w.y + 70 * u, w: w.w, h: w.h - 70 * u };
     var cw = Math.min(reg.w - 20 * u, 350 * u), pad = 14 * u, tw = cw - pad * 2;
     var lh = 19.5 * u, headH = step.icon ? 44 * u : 24 * u;
     ctx.font = font(600, 14 * u);
@@ -1581,7 +1606,11 @@
     var ready = les.t >= step.min, cy = by + lines.length * lh + 8 * u + 10 * u, i;
     ctx.font = font(800, 13 * u); ctx.textAlign = 'right';
     ctx.fillStyle = 'rgba(22,128,107,' + (ready ? 0.72 + 0.28 * Math.sin(st.clock * 6) : 0.25) + ')';
-    ctx.fillText((step.cta || 'Tap to continue') + '  ›', cw - pad, cy);
+    ctx.fillText(step.auto ? 'Tap to skip' : (step.cta || 'Tap to continue') + '  ›', cw - pad, cy);
+    if (step.auto) {
+      ctx.fillStyle = 'rgba(42,27,61,0.12)'; A.rr(ctx, pad, cy - 2 * u, cw * 0.42, 4 * u, 2 * u); ctx.fill();
+      ctx.fillStyle = '#19A796'; A.rr(ctx, pad, cy - 2 * u, Math.max(4 * u, cw * 0.42 * clamp(les.t / step.auto, 0, 1)), 4 * u, 2 * u); ctx.fill();
+    }
     if (les.steps.length > 1) {
       for (i = 0; i < les.steps.length; i++) {
         ctx.beginPath(); ctx.arc(pad + 4 * u + i * 12 * u, cy, 3.4 * u, 0, TAU);
@@ -1690,7 +1719,6 @@
     ctx.fillStyle = '#120B1F'; ctx.fillRect(0, 0, W, H);
     drawWorld();
     drawGut();
-    drawCone();
     drawHud();
     drawLesson();
     drawButtons();
@@ -1781,10 +1809,10 @@
       (eatenHtml ? '<div class="lab2">What you ate</div><div class="ateRow">' + eatenHtml + '</div>' : '') +
       '<p class="tip">' + tip(sim, tried, nPlant, nJunk) + '</p>' +
       (training
-        ? '<button class="btn" id="fastBtn">Play at full speed</button><button class="link" id="againBtn">Train again</button>'
-        : '<button class="btn" id="againBtn">Play again</button><button class="link" id="trainBtn">Play in training mode</button>') +
+        ? '<button class="btn" id="fastBtn">Play at full speed</button><button class="link" id="againBtn">Replay the tutorial</button>'
+        : '<button class="btn" id="againBtn">Play again</button><button class="link" id="trainBtn">Play with the tutorial</button>') +
       '<button class="link" id="sciBtn2">The science behind the game</button>' +
-      '<div class="credit">Mazmanian Lab · Caltech</div>';
+      '<a class="caltech credit" href="https://sarkis.caltech.edu/" target="_blank" rel="noopener"><b>Caltech</b><i>|</i>Mazmanian Lab</a>';
     $('end').classList.add('show');
     $('end').scrollTop = 0;
     $('againBtn').onclick = start;

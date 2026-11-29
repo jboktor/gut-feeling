@@ -123,7 +123,7 @@ p { margin: 0 0 10px; font-size: 15px; line-height: 1.45; }
 
 .refs a { color: #16806B; font-weight: 700; }
 
-/* training switch on the title card */
+/* tutorial switch on the title card */
 .toggle {
   display: flex; align-items: center; gap: 12px; text-align: left; margin: 0 0 14px; padding: 10px 12px;
   background: #fff; border-radius: 14px; cursor: pointer; box-shadow: 0 1px 0 rgba(42, 27, 61, 0.08);
@@ -174,3 +174,16 @@ p { margin: 0 0 10px; font-size: 15px; line-height: 1.45; }
 .stars i { font-style: normal; font-size: 22px; line-height: 1; color: rgba(42, 27, 61, 0.16); }
 .stars i.on { color: #F2B01E; text-shadow: 0 1px 0 rgba(120, 80, 0, 0.35); }
 .stars span { margin-left: 8px; opacity: 0.7; }
+
+/* Any mention of the lab or Caltech uses the lab site's own type and colors:
+   Helvetica, Caltech orange, and the site's grey. */
+.caltech { font-family: Helvetica, Arial, sans-serif; font-weight: 400; color: #4A4A4A; letter-spacing: 0; text-transform: none; text-decoration: none; }
+.caltech b { font-weight: 700; color: #C24400; }
+.caltech i { font-style: normal; color: #C8C8C8; margin: 0 7px; }
+a.caltech { display: block; }
+a.caltech:hover b, a.caltech:focus-visible b { text-decoration: underline; }
+a.caltech:focus-visible { outline: 3px solid #C24400; outline-offset: 3px; border-radius: 4px; }
+.kicker.caltech { font-size: 14px; }
+.credit.caltech { margin-top: 8px; font-size: 13px; opacity: 1; text-align: center; }
+h3.caltech { font-size: 15px; font-weight: 700; color: #333333; }
+p > a.caltech { display: inline; color: #C24400; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }

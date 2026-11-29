@@ -2,7 +2,7 @@
 (function (root) {
   'use strict';
   var TAU = Math.PI * 2;
-  var OUT = '#46304f';
+  var OUT = '#3A1826';
 
   function clamp(x, lo, hi) { return x < lo ? lo : x > hi ? hi : x; }
   function hex(h) {
@@ -213,36 +213,47 @@
   };
 
   /* ---------- microbes: drawn in a box of about -16..16 ---------- */
-  function face(c, x, y, mood, s) {
-    s = s || 1;
-    c.fillStyle = '#231338';
-    c.beginPath(); c.arc(x - 2.7 * s, y - 0.8 * s, 1.3 * s, 0, TAU); c.fill();
-    c.beginPath(); c.arc(x + 2.7 * s, y - 0.8 * s, 1.3 * s, 0, TAU); c.fill();
-    c.strokeStyle = '#231338'; c.lineWidth = 1.1 * s; c.lineCap = 'round';
-    c.beginPath();
-    if (mood > 0) c.arc(x, y + 0.4 * s, 2.3 * s, 0.15 * Math.PI, 0.85 * Math.PI);
-    else if (mood < 0) c.arc(x, y + 4 * s, 2.2 * s, 1.22 * Math.PI, 1.78 * Math.PI);
-    else { c.moveTo(x - 1.6 * s, y + 2 * s); c.lineTo(x + 1.6 * s, y + 2 * s); }
-    c.stroke();
+  // Eyes carry the mood. Content: closed and smiling. Neutral: open. Unhappy: heavy-lidded.
+  function eyes(c, x, y, mood, sc) {
+    sc = sc || 1;
+    var dx = 3 * sc, k;
+    c.lineCap = 'round';
+    if (mood > 0) {
+      c.strokeStyle = OUT; c.lineWidth = 1.3 * sc;
+      for (k = -1; k <= 1; k += 2) { c.beginPath(); c.arc(x + k * dx, y + 0.9 * sc, 1.6 * sc, Math.PI * 1.12, Math.PI * 1.88); c.stroke(); }
+      return;
+    }
+    for (k = -1; k <= 1; k += 2) {
+      c.beginPath(); c.arc(x + k * dx, y, 2.05 * sc, 0, TAU); c.fillStyle = '#FFFFFF'; c.fill();
+      c.beginPath(); c.arc(x + k * dx + 0.35 * sc, y + (mood < 0 ? 0.75 * sc : 0.1 * sc), 1.1 * sc, 0, TAU); c.fillStyle = OUT; c.fill();
+      if (mood < 0) {
+        c.strokeStyle = OUT; c.lineWidth = 1.1 * sc;
+        c.beginPath(); c.moveTo(x + k * dx - 2.2 * sc, y - 1.1 * sc - k * 0.5 * sc); c.lineTo(x + k * dx + 2.2 * sc, y - 1.1 * sc + k * 0.5 * sc); c.stroke();
+      }
+    }
   }
 
-  // Flat fills with a dark outline, like a textbook figure. They read on a pale lumen.
+  // Flat colour, one light band from above, one shade band below, one ink outline.
   function microbe(c, id, mood, color) {
     var col = mood < 0 ? mixHex(color, '#BDB0B6', 0.55) : color;
-    var edge = mixHex(col, '#2A0F1C', 0.62);
-    var hi = mixHex(col, '#ffffff', 0.6);
+    var edge = mixHex(col, '#2A0F1C', 0.66);
+    var hi = mixHex(col, '#ffffff', 0.62);
+    var lo = mixHex(col, '#2A0F1C', 0.3);
     c.lineCap = 'round'; c.lineJoin = 'round';
     function thick(path, w) {
       c.strokeStyle = edge; c.lineWidth = w + 3; path(); c.stroke();
-      c.strokeStyle = col; c.lineWidth = w; path(); c.stroke();
+      c.strokeStyle = lo; c.lineWidth = w; path(); c.stroke();
+      c.save(); c.translate(-0.5, -0.9); c.strokeStyle = col; c.lineWidth = w * 0.8; path(); c.stroke(); c.restore();
+      c.save(); c.translate(-1, -1.7); c.strokeStyle = hi; c.lineWidth = w * 0.26; path(); c.stroke(); c.restore();
     }
-    function blob(path) {
+    function blob(path, top, bot) {
+      var hgt = bot - top;
       path(); c.fillStyle = col; c.fill();
-      c.strokeStyle = edge; c.lineWidth = 1.5; c.stroke();
-    }
-    function gloss(x, y, rx, ry, rot) {
-      c.save(); c.translate(x, y); c.rotate(rot || 0);
-      c.beginPath(); c.ellipse(0, 0, rx, ry, 0, 0, TAU); c.fillStyle = rgba(hi, 0.8); c.fill(); c.restore();
+      c.save(); path(); c.clip();
+      c.fillStyle = lo; c.fillRect(-24, bot - hgt * 0.3, 48, hgt * 0.4);
+      c.fillStyle = hi; c.fillRect(-24, top + hgt * 0.13, 48, hgt * 0.17);
+      c.restore();
+      path(); c.strokeStyle = edge; c.lineWidth = 1.6; c.stroke();
     }
     switch (id) {
       case 'bifido':
@@ -250,50 +261,47 @@
           c.beginPath(); c.moveTo(0, 1); c.lineTo(-8, -8); c.moveTo(0, 1); c.lineTo(8, -8);
           c.moveTo(0, 1); c.lineTo(0, 11);
         }, 8);
-        gloss(-6, -7.5, 1.6, 0.9, 0.8);
-        face(c, 0, 1.5, mood, 0.95);
+        eyes(c, 0, 1.2, mood, 0.9);
         break;
       case 'bromii':
         blob(function () {
           c.beginPath(); c.arc(-6.5, 0, 7.2, 0.25 * Math.PI, 1.75 * Math.PI);
           c.arc(6.5, 0, 7.2, 1.25 * Math.PI, 0.75 * Math.PI); c.closePath();
-        });
-        gloss(-8.5, -4, 2, 1.1, -0.5);
-        face(c, 0, 0.5, mood, 1);
+        }, -7.2, 7.2);
+        c.strokeStyle = edge; c.lineWidth = 1.1; c.beginPath(); c.moveTo(0, -4.4); c.lineTo(0, -2.2); c.moveTo(0, 2.6); c.lineTo(0, 4.4); c.stroke();
+        eyes(c, 0, 0.2, mood, 0.95);
         break;
       case 'bacteroides':
-        blob(function () { rr(c, -13, -7, 26, 14, 7); });
-        gloss(-7, -4.2, 3.4, 1.1, 0);
-        face(c, 0, 0.5, mood, 1.05);
+        blob(function () { rr(c, -13, -7, 26, 14, 7); }, -7, 7);
+        eyes(c, 0, 0.2, mood, 1);
         break;
       case 'roseburia':
-        c.strokeStyle = edge; c.lineWidth = 1.2;
-        c.beginPath(); c.moveTo(-11, 0); c.bezierCurveTo(-14, -3, -15, 3, -18, -1);
-        c.moveTo(-11, 2); c.bezierCurveTo(-14, 6, -16, 1, -18, 5); c.stroke();
+        // a curved rod that swims: three flagella trail behind
+        c.strokeStyle = edge; c.lineWidth = 1.3;
+        c.beginPath(); c.moveTo(-11, 0); c.bezierCurveTo(-14, -4, -16, 2, -19.5, -2);
+        c.moveTo(-11, 2); c.bezierCurveTo(-14.5, 6, -16.5, 1, -19.5, 4.5);
+        c.moveTo(-10.5, 3.5); c.bezierCurveTo(-13, 9, -15.5, 6, -17.5, 9.5); c.stroke();
         thick(function () { c.beginPath(); c.moveTo(-10, 2); c.quadraticCurveTo(0, -7, 11, 2); }, 8.5);
-        gloss(-3, -4.3, 3, 1, -0.15);
-        face(c, 2, -1.2, mood, 0.95);
+        eyes(c, 2.5, -1.6, mood, 0.9);
         break;
       case 'faecali':
-        blob(function () { rr(c, -15, -4.6, 30, 9.2, 4.6); });
-        gloss(-8, -2.4, 4, 0.9, 0);
-        face(c, 0, 0.2, mood, 0.85);
+        blob(function () { rr(c, -15, -4.8, 30, 9.6, 4.8); }, -4.8, 4.8);
+        eyes(c, 0, 0, mood, 0.85);
         break;
       case 'akk':
-        blob(function () { c.beginPath(); c.ellipse(0, 0, 9.5, 7.5, 0, 0, TAU); });
-        gloss(-4, -4, 2.4, 1.2, -0.5);
-        face(c, 0, 0.5, mood, 1);
+        // lives in mucus: a faint capsule around an oval cell
+        c.beginPath(); c.ellipse(0, 0, 12, 10, 0, 0, TAU); c.fillStyle = rgba(col, 0.22); c.fill();
+        blob(function () { c.beginPath(); c.ellipse(0, 0, 9.5, 7.5, 0, 0, TAU); }, -7.5, 7.5);
+        eyes(c, 0, 0.1, mood, 0.95);
         break;
       case 'lacto':
-        blob(function () { rr(c, -15, -4.4, 14, 8.8, 4.4); });
-        blob(function () { rr(c, 0, -4.4, 15, 8.8, 4.4); });
-        gloss(4, -2.3, 2.4, 0.8, 0);
-        face(c, 7.5, 0.2, mood, 0.82);
+        blob(function () { rr(c, -15.5, -4.5, 14.5, 9, 4.5); }, -4.5, 4.5);
+        blob(function () { rr(c, 0, -4.5, 15.5, 9, 4.5); }, -4.5, 4.5);
+        eyes(c, 7.7, 0, mood, 0.8);
         break;
       case 'bilophila':
         thick(function () { c.beginPath(); c.moveTo(-7, -4); c.quadraticCurveTo(3, -7, 7, 5); }, 9.5);
-        gloss(-3, -6.6, 2, 0.9, 0.1);
-        face(c, 1, -1.2, mood, 0.95);
+        eyes(c, 0.6, -2.2, mood, 0.9);
         break;
     }
   }
@@ -495,6 +503,70 @@
     rr(c, x - 9 * s, y, 42 * s, 9 * s, 4.5 * s); c.fill();
   }
 
+  // Scenery is flat cut-outs in one tone, with lighter detail. Baseline is y = 0.
+  // A round hall with slender columns under a low tent roof.
+  function hall(c, x, col, lite) {
+    var w = 112, h = 28, i;
+    c.fillStyle = col;
+    c.fillRect(x - w / 2 - 7, -4, w + 14, 4);
+    c.fillRect(x - w / 2, -4 - h, w, h);
+    c.beginPath(); c.moveTo(x - w / 2 - 9, -4 - h);
+    c.quadraticCurveTo(x - w * 0.22, -4 - h - 9, x, -4 - h - 27);
+    c.quadraticCurveTo(x + w * 0.22, -4 - h - 9, x + w / 2 + 9, -4 - h); c.closePath(); c.fill();
+    c.fillRect(x - 1.1, -4 - h - 35, 2.2, 9);
+    c.fillStyle = lite;
+    for (i = -7; i <= 7; i++) c.fillRect(x + i * (w / 15.4) - 1.6, -4 - h + 5, 3.2, h - 6);
+    c.fillStyle = col; c.fillRect(x - w / 2, -4 - h + 2.5, w, 3);
+  }
+  // A covered walk with round arches.
+  function arcade(c, x, col, lite, n) {
+    var pitch = 15, h = 25, i;
+    c.fillStyle = col; c.fillRect(x, -h, n * pitch + 5, h); c.fillRect(x - 2.5, -h - 3, n * pitch + 10, 3.5);
+    c.fillStyle = lite;
+    for (i = 0; i < n; i++) {
+      var ax = x + 4.5 + i * pitch;
+      c.beginPath(); c.moveTo(ax, 0); c.lineTo(ax, -12); c.arc(ax + 4.6, -12, 4.6, Math.PI, 0); c.lineTo(ax + 9.2, 0); c.closePath(); c.fill();
+    }
+  }
+  // A tall slab with vertical fins.
+  function tower(c, x, col, lite) {
+    c.fillStyle = col; c.fillRect(x, -72, 23, 72); c.fillRect(x - 2, -75, 27, 3.4);
+    c.fillStyle = lite;
+    for (var i = 0; i < 5; i++) c.fillRect(x + 2.8 + i * 4, -68, 1.5, 60);
+  }
+  function oak(c, x, sc, col) {
+    c.fillStyle = col; c.fillRect(x - 1.6 * sc, -15 * sc, 3.2 * sc, 15 * sc);
+    [[-7, -17, 9], [6.5, -18, 10], [0, -25, 10]].forEach(function (k) { c.beginPath(); c.arc(x + k[0] * sc, k[1] * sc, k[2] * sc, 0, TAU); c.fill(); });
+  }
+  // The tall thin palm of a Pasadena street: long trunk, small crown.
+  function slimPalm(c, x, h, sway, col) {
+    c.strokeStyle = col; c.lineCap = 'round'; c.lineWidth = 2.2;
+    c.beginPath(); c.moveTo(x, 0); c.quadraticCurveTo(x + 2.5, -h * 0.5, x + sway, -h); c.stroke();
+    c.lineWidth = 2;
+    for (var i = 0; i < 7; i++) {
+      var a = -Math.PI * 0.5 + (i - 3) * 0.5, tx = x + sway, ty = -h;
+      c.beginPath(); c.moveTo(tx, ty);
+      c.quadraticCurveTo(tx + Math.cos(a) * 8, ty + Math.sin(a) * 8 - 2, tx + Math.cos(a) * 13.5, ty + Math.sin(a) * 9 + 5.5); c.stroke();
+    }
+  }
+  function cloudBand(c, x, y, w, col) {
+    c.fillStyle = col;
+    rr(c, x, y, w, 7.5, 3.75); c.fill();
+    rr(c, x + w * 0.2, y - 6, w * 0.5, 7.5, 3.75); c.fill();
+    rr(c, x + w * 0.42, y + 6, w * 0.46, 6.5, 3.25); c.fill();
+  }
+  // A fork and knife for the HUD: how full you are.
+  function stomach(c, x, y, sc, col) {
+    c.save(); c.translate(x, y); c.scale(sc, sc);
+    c.strokeStyle = col; c.fillStyle = col; c.lineCap = 'round'; c.lineJoin = 'round'; c.lineWidth = 1.5;
+    c.beginPath(); c.moveTo(-3.4, 6.6); c.lineTo(-3.4, -0.6);
+    c.moveTo(-5.7, -6.4); c.lineTo(-5.7, -2.2); c.quadraticCurveTo(-5.7, -0.4, -3.4, -0.4); c.quadraticCurveTo(-1.1, -0.4, -1.1, -2.2); c.lineTo(-1.1, -6.4);
+    c.moveTo(-3.4, -6.4); c.lineTo(-3.4, -1.4); c.stroke();
+    c.beginPath(); c.moveTo(3.4, 6.6); c.lineTo(3.4, 0.4); c.stroke();
+    c.beginPath(); c.moveTo(2.7, 0.6); c.lineTo(2.7, -6.6); c.quadraticCurveTo(6.4, -4.4, 5.8, 0.6); c.closePath(); c.fill();
+    c.restore();
+  }
+
   function sprite(size, scale, draw) {
     var cv = document.createElement('canvas');
     cv.width = cv.height = Math.max(2, Math.ceil(size * scale));
@@ -506,6 +578,7 @@
 
   root.GutArt = {
     food: food, microbe: microbe, bit: bit, runner: runner, star: star, palm: palm, cloud: cloud,
+    hall: hall, arcade: arcade, tower: tower, oak: oak, slimPalm: slimPalm, cloudBand: cloudBand, stomach: stomach,
     sprite: sprite, rr: rr, mix: mix, mixHex: mixHex, rgba: rgba, clamp: clamp, OUT: OUT
   };
 })(window);
