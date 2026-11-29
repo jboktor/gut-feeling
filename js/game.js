@@ -7,17 +7,20 @@
   var FONT = '"Nunito", ui-rounded, "SF Pro Rounded", "Segoe UI", system-ui, -apple-system, sans-serif';
   var FONT_D = '"Grandstander", ' + FONT;
 
-  var DAYS = 7, DAY_LEN = 11, RUN_LEN = DAYS * DAY_LEN;
+  var DAYS = 7, DAY_LEN = 11;
+  var TUTOR_DAYS = 3; // the tutorial is a short practice round, not a full week
+  var MIN_GAP = 96;   // the least distance between two foods. They never sit one above the other.
   var GROUND = 40, CHAR_X = 66, GRAV = 1500, JUMP_V = 545;
   var LOW_Y = 19, HIGH_Y = 96, FOOD_R = 13;
   var HINTS_T = ['Tap to jump and grab it', 'Stay on the ground to eat it', 'Jump over to skip it. Or eat it and see.', 'Grab one. Skip the other.'];
-  var SLOW = 0.72; // training mode runs the world in gentle slow motion
+  var SLOW = 0.85; // the tutorial runs just under full pace
   // Full-speed difficulty, all in one place.
   var FAST = {
     v0: 135, v1: 85,            // speed on day 1, and how much it gains by day 7
     runFrom: 0.1, runRamp: 0.6, runMax: 0.4, // staggered runs: when they start, how fast they take over, their ceiling
     triple: 0.25,               // late in the week, the chance a staggered run has three foods
-    gapLo: 0.5, gapHi: 0.82,    // spacing inside a run, as a share of one jump
+    gapLo: 0.9, gapHi: 1.2,     // spacing inside a run, as a share of one jump. Each food is its own decision.
+    gapSame: 1.12,              // two ground foods in a row sit further apart, so one plain jump each clears them
     rest: 1.55, restDrop: 0.5,  // seconds of breathing room between patterns, and how much is lost by day 7
     plant: 0.62, plantDrop: 0.14, // share of foods that are plants, and how much scarcer they get
     dose: 1.15,                 // how much one food counts for
@@ -29,7 +32,7 @@
   // One goal per day, by day number. Training starts them on day 2.
   var GOALS = {
     fast: ['variety', 'feed', 'dodge', 'feed', 'variety', 'feed', 'dodge'],
-    train: [null, 'feed', 'dodge', 'feed', 'variety', 'feed', 'dodge'],
+    train: [null, 'feed', 'dodge'],
     need: { fast: { feed: 2, dodge: 5, variety: 4 }, train: { feed: 1, dodge: 2, variety: 3 } }
   };
 
@@ -264,6 +267,7 @@
       goal: null, stars: 0, goalsN: 0, lastFeed: null,
       o2: [], o2Acc: 0, ox: 0, gfl: [], evN: 0, lessonN: 0, taughtN: 0, dust: [], dustAcc: 0, ate: null
     };
+    st.days = training ? TUTOR_DAYS : DAYS; st.runLen = st.days * DAY_LEN;
     st.nextSpawn = st.dist + 250;
     st.shownH = st.sim.H;
     st.H0 = st.sim.H;
@@ -338,30 +342,35 @@
   function fastSpeed(p) { return FAST.v0 + FAST.v1 * p; }
 
   function spawnGroup() {
-    var i = st.group++, g = [], x = st.nextSpawn, p = clamp(st.t / RUN_LEN, 0, 1), k;
-    var v = fastSpeed(p), jd = 0.727 * v; // jd = how far one jump carries you
+    var i = st.group++, g = [], x = st.nextSpawn, p = clamp(st.t / st.runLen, 0, 1), k;
+    var v = training ? 122 : fastSpeed(p), jd = 0.727 * v; // jd = how far one jump carries you
     // On a "skip junk" day there is more junk about. On a "feed" day in training, more plants.
     var gl = st.goal, tempt = !gl || gl.done ? 0 : gl.type === 'dodge' ? 0.15 : (training && gl.type === 'feed') ? -0.15 : 0;
-    if (training && i < 4) g = [[['broccoli', HIGH_Y]], [['onion', LOW_Y]], [['burger', LOW_Y]], [['apple', HIGH_Y, 0], ['fries', LOW_Y, 92]]][i];
-    else if (!training && i < 3) g = [[['broccoli', HIGH_Y]], [['burger', LOW_Y]], [['apple', HIGH_Y, 0], ['fries', LOW_Y, 92]]][i];
+    if (training && i < 4) g = [[['broccoli', HIGH_Y]], [['onion', LOW_Y]], [['burger', LOW_Y]], [['apple', HIGH_Y, 0], ['fries', LOW_Y, 104]]][i];
+    else if (!training && i < 3) g = [[['broccoli', HIGH_Y]], [['burger', LOW_Y]], [['apple', HIGH_Y, 0], ['fries', LOW_Y, 104]]][i];
     else if (!training && Math.random() < clamp((p - FAST.runFrom) * FAST.runRamp, 0, FAST.runMax)) {
       // A staggered run: two or three foods, closer together than one jump.
       // Getting the fiber and dodging the rest takes early jumps and double jumps.
-      var n = p > 0.55 && Math.random() < FAST.triple ? 3 : 2, off = 0, lowJunk = 0;
+      var n = p > 0.55 && Math.random() < FAST.triple ? 3 : 2, off = 0, lowJunk = 0, prevLow = false;
       for (k = 0; k < n; k++) {
         var plant = Math.random() < FAST.plant - FAST.plantDrop * p - tempt, low = Math.random() < (plant ? 0.4 : 0.65);
         if (!plant && low && lowJunk >= 2) low = false;
         if (!plant && low) lowJunk++;
+        // room to land and jump again when two ground foods follow each other
+        if (k > 0) off += Math.max(MIN_GAP, jd * (low && prevLow ? rnd(FAST.gapSame, FAST.gapSame + 0.25) : rnd(FAST.gapLo, FAST.gapHi)));
+        prevLow = low;
         g.push([plant ? pickPlant() : pickJunk(), low ? LOW_Y : HIGH_Y, off]);
-        off += jd * rnd(FAST.gapLo, FAST.gapHi);
       }
     } else {
       var r = Math.random(), pp = (training ? 0.5 : FAST.plant - FAST.plantDrop * p) - tempt;
-      // A stacked pair is the exception now. Most foods come one at a time.
+      // A high-low pair, always one behind the other. Two foods never share a spot,
+      // so you are never forced to eat one of them.
       if (r < (training ? 0.07 : 0.12)) {
-        var a = pickPlant(), b = Math.random() < 0.72 ? pickJunk() : pickPlant(a);
+        var a = pickPlant(), b = Math.random() < 0.72 ? pickJunk() : pickPlant(a), gap2 = Math.max(MIN_GAP, jd * rnd(FAST.gapLo, FAST.gapHi));
         // Later in the run, fiber takes more effort: plants sit high, junk sits in your path.
-        g = Math.random() < 0.5 + 0.3 * p ? [[a, HIGH_Y], [b, LOW_Y]] : [[b, HIGH_Y], [a, LOW_Y]];
+        g = Math.random() < 0.5 + 0.3 * p ? [[a, HIGH_Y, 0], [b, LOW_Y, 0]] : [[b, HIGH_Y, 0], [a, LOW_Y, 0]];
+        g[Math.random() < 0.5 ? 0 : 1][2] = gap2;
+        g.sort(function (m, n) { return m[2] - n[2]; });
       } else if (r < (training ? 0.55 : 0.58)) g = [[Math.random() < pp ? pickPlant() : pickJunk(), LOW_Y]];
       else g = [[Math.random() < pp + 0.12 ? pickPlant() : pickJunk(), HIGH_Y]];
     }
@@ -371,7 +380,7 @@
       st.foods.push({ id: it[0], x: x + last, y: it[1], g: i, ph: Math.random() * TAU, eaten: false });
     });
     if (training) st.nextSpawn = x + last + rnd(175, 215);
-    else st.nextSpawn = x + last + Math.max(150, v * (i < 3 ? 1.8 : (FAST.rest - FAST.restDrop * p) * rnd(0.9, 1.15)));
+    else st.nextSpawn = x + last + Math.max(150, jd * 1.15, fastSpeed(p) * (i < 3 ? 1.8 : (FAST.rest - FAST.restDrop * p) * rnd(0.9, 1.15)));
   }
 
   /* ---------------- messages ---------------- */
@@ -434,14 +443,14 @@
   function foodLesson(food, main) {
     return { delay: 0.27, food: food, steps: [{
       hole: 'gut', card: 'world', icon: food.id, title: food.name, chip: food.key, text: NUT[main].teach,
-      taxa: NUT[main].feeds, color: NUT[main].color, min: 0.9, auto: st.taughtN++ === 0 ? 4.2 : 3.0
+      taxa: NUT[main].feeds, color: NUT[main].color, min: 0.6, auto: st.taughtN++ === 0 ? 3.4 : 2.3
     }] };
   }
   // Two taps, then you are running. Everything else is taught as it happens.
   function tourLesson() {
     return { delay: 0.4, tour: true, steps: [
       { hole: 'world', card: 'gut', title: 'Tap to jump', min: 0.5,
-        text: 'Jump to grab a food up high. Hop over a food on the ground to skip it.' },
+        text: 'Jump to grab a food up high. Hop over a food on the ground to skip it. Tap again in the air to jump further.' },
       { hole: 'gut', card: 'world', title: 'Feed your gut', min: 0.5, cta: 'Tap to start running',
         text: 'Each food feeds a different microbe. The badge shows which. Keep all 8 groups fed.' }
     ] };
@@ -453,7 +462,7 @@
     if (training && st.mode === 'play' && !st.evTaught[key] && (key === 'goal' || st.evN < 2)) {
       st.evTaught[key] = true;
       if (key !== 'goal') st.evN++;
-      var step = { hole: 'gut', card: 'world', title: title, text: text, color: color, taxa: [], min: 0.8, auto: 3.4 }, k;
+      var step = { hole: 'gut', card: 'world', title: title, text: text, color: color, taxa: [], min: 0.6, auto: 2.6 }, k;
       for (k in opts) step[k] = opts[k];
       st.lessonQ.push({ delay: 0, steps: [step] });
     } else if (short) say(short, color, 2);
@@ -483,19 +492,22 @@
     if (stp.auto && les.t >= stp.auto) { closeLesson(); return; }
     if (les.food) {
       if (!les.arrived && les.t >= 0.55) {
-        les.arrived = true; les.simT = 2.8; les.n0 = {};
+        les.arrived = true; les.simT = 1.8; les.n0 = {};
         les.steps[0].taxa.forEach(function (id) { les.n0[id] = st.agents.filter(function (a) { return a.tax === id && !a.dying; }).length; });
         arrive(les.food, true);
       }
       if (les.simT > 0) {
-        // twice normal speed, so the group grows while you watch
-        les.simT -= dt; st.sim.step(dt * 2);
+        // three times normal speed, so the group grows while you watch
+        les.simT -= dt; st.sim.step(dt * 3);
         st.shownH += (st.sim.H - st.shownH) * Math.min(1, dt * 6);
         live = true;
       }
     }
     updateGut(dt, live);
   }
+  // Leave the tutorial and start the real game at once.
+  function skipTutorial() { setTraining(false); start(); }
+
   function setTraining(v) {
     training = !!v;
     try { localStorage.setItem('gf_train', training ? '1' : '0'); } catch (e) {}
@@ -662,13 +674,13 @@
     st.ts += ((training ? SLOW : 1) - st.ts) * Math.min(1, dt * 2.5);
     var wdt = dt * st.ts;
     st.t += dt;
-    var day = Math.min(DAYS, Math.floor(st.t / DAY_LEN) + 1);
+    var day = Math.min(st.days, Math.floor(st.t / DAY_LEN) + 1);
     if (day !== st.day && st.mode === 'play') {
       st.day = day; st.banner = { text: 'Day ' + day, t: 0 }; sfx.day();
       st.goal = newGoal(day);
       if (st.goal) tell('goal', "Today's goal", 'Each day has one goal. Finish it to earn a star. Goals point you at what your gut needs.', '', '#FFD86B', { hole: 'goal', card: 'gut' });
     }
-    var target = training ? 122 : fastSpeed(clamp(st.t / RUN_LEN, 0, 1));
+    var target = training ? 122 : fastSpeed(clamp(st.t / st.runLen, 0, 1));
     st.speed += (target - st.speed) * Math.min(1, dt * 1.5);
     st.dist += st.speed * wdt;
     // Your stomach empties as you run. Empty for too long and health suffers.
@@ -687,7 +699,7 @@
     }
     if (ch.squash > 0) ch.squash -= dt * 6;
 
-    if (st.t < RUN_LEN - (training ? 4.5 : 2.6)) while (st.nextSpawn < st.dist + L.vw + 40) spawnGroup();
+    if (st.t < st.runLen - 2.6) while (st.nextSpawn < st.dist + L.vw + 40) spawnGroup();
 
     for (i = st.foods.length - 1; i >= 0; i--) {
       var f = st.foods[i], sx = CHAR_X + f.x - st.dist;
@@ -723,8 +735,8 @@
     for (i = st.dust.length - 1; i >= 0; i--) { var du = st.dust[i]; du.t += dt; du.x -= st.speed * wdt * 0.5; if (du.t > 0.45) st.dust.splice(i, 1); }
     if (st.banner) { st.banner.t += dt; if (st.banner.t > 1.6) st.banner = null; }
 
-    if (st.mode === 'play' && st.t >= RUN_LEN) {
-      st.mode = 'ending'; st.endT = 0; st.banner = { text: '7 days done', t: 0 }; sfx.end();
+    if (st.mode === 'play' && st.t >= st.runLen) {
+      st.mode = 'ending'; st.endT = 0; st.banner = { text: training ? 'Tutorial done' : '7 days done', t: 0 }; sfx.end();
     }
     if (st.mode === 'ending') { st.endT += dt; if (st.endT > 2.3) showEnd(); }
   }
@@ -1132,9 +1144,9 @@
     var sr = 15 * u, sx = w.x + w.w - pad - sr, dw = 84 * u, dh = 30 * u, dx = sx - sr - 7 * u - dw;
     panel(dx, py, dw, dh, 12 * u);
     ctx.font = fontD(800, 12.5 * u); ctx.textAlign = 'center'; ctx.fillStyle = '#FFFFFF';
-    ctx.fillText('Day ' + st.day + ' of ' + DAYS, dx + dw / 2, py + 10.5 * u);
-    var pg = 2.4 * u, pwid = (dw - 20 * u - pg * (DAYS - 1)) / DAYS, prog = clamp((st.t % DAY_LEN) / DAY_LEN, 0, 1);
-    for (i = 0; i < DAYS; i++) {
+    ctx.fillText('Day ' + st.day + ' of ' + st.days, dx + dw / 2, py + 10.5 * u);
+    var pg = 2.4 * u, pwid = (dw - 20 * u - pg * (st.days - 1)) / st.days, prog = clamp((st.t % DAY_LEN) / DAY_LEN, 0, 1);
+    for (i = 0; i < st.days; i++) {
       var pxx = dx + 10 * u + i * (pwid + pg), pyy = py + 20.5 * u;
       A.rr(ctx, pxx, pyy, pwid, 4.4 * u, 2.2 * u); ctx.fillStyle = track; ctx.fill();
       var fillw = i < st.day - 1 ? pwid : i === st.day - 1 ? Math.max(2.5, pwid * prog) : 0;
@@ -1220,18 +1232,31 @@
     else { ctx.beginPath(); ctx.arc(mx + 1 * u, my, 4.5 * u, -0.9, 0.9); ctx.stroke(); ctx.beginPath(); ctx.arc(mx + 1 * u, my, 7.8 * u, -0.8, 0.8); ctx.stroke(); }
 
     L.trainBtn = null;
-    if (st.mode !== 'play') return;
-    ctx.font = font(800, 12 * u);
-    var th = 22 * u, tw = ctx.measureText('Tutorial').width + 50 * u;
+    if (st.mode !== 'play' || !training) return;
+    // In the tutorial, the real game is always one tap away. The real game itself
+    // shows no switch here, so a stray tap can never restart a run.
+    // After the first day the button steps forward and asks.
+    var ready = st.day >= 2, label = ready ? 'Play the real game' : 'Skip tutorial';
+    ctx.font = font(800, (ready ? 12.5 : 12) * u);
+    var th = (ready ? 26 : 22) * u, tw = ctx.measureText(label).width + 31 * u;
     var tx = w.x + w.w - pad - tw, ty = w.y + pad + 30 * u + 6 * u;
     var hp = Math.max(8, (44 - th) / 2);
     L.trainBtn = { x: tx - 10, y: ty - hp + 4, w: tw + 20, h: th + hp * 2 - 4 };
-    panel(tx, ty, tw, th, th / 2, training ? 'rgba(91,240,165,0.7)' : null);
-    ctx.fillStyle = training ? '#FFFFFF' : 'rgba(255,255,255,0.72)'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-    ctx.fillText('Tutorial', tx + 11 * u, ty + th / 2 + 0.5);
-    var sx = tx + tw - 34 * u, sy = ty + th / 2;
-    A.rr(ctx, sx, sy - 6.5 * u, 25 * u, 13 * u, 6.5 * u); ctx.fillStyle = training ? '#3DDC97' : 'rgba(255,255,255,0.28)'; ctx.fill();
-    ctx.fillStyle = '#FFFFFF'; ctx.beginPath(); ctx.arc(training ? sx + 18.5 * u : sx + 6.5 * u, sy, 4.8 * u, 0, TAU); ctx.fill();
+    ctx.save();
+    if (ready && !calm) {
+      var pk = 1 + 0.045 * Math.sin(st.clock * 5);
+      ctx.translate(tx + tw, ty + th / 2); ctx.scale(pk, pk); ctx.translate(-(tx + tw), -(ty + th / 2));
+    }
+    if (ready) {
+      A.rr(ctx, tx, ty, tw, th, th / 2); ctx.fillStyle = '#FFD86B'; ctx.fill();
+      ctx.strokeStyle = 'rgba(46,19,33,0.9)'; ctx.lineWidth = 1.6; ctx.stroke();
+    } else panel(tx, ty, tw, th, th / 2);
+    ctx.fillStyle = ready ? '#2E1321' : 'rgba(255,255,255,0.88)'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillText(label, tx + 11 * u, ty + th / 2 + 0.5);
+    var chx = tx + tw - 12 * u, chy = ty + th / 2;
+    ctx.strokeStyle = ctx.fillStyle; ctx.lineWidth = 1.9 * u; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.beginPath(); ctx.moveTo(chx - 2.4 * u, chy - 4 * u); ctx.lineTo(chx + 1.8 * u, chy); ctx.lineTo(chx - 2.4 * u, chy + 4 * u); ctx.stroke();
+    ctx.restore();
   }
 
   /* ---------------- drawing: gut ---------------- */
@@ -1563,7 +1588,7 @@
   function drawCard(les, step) {
     var u = L.u, g = L.gut, w = L.world, inGut = step.card === 'gut';
     var reg = inGut ? { x: g.x, y: g.y + L.lumTop, w: g.w, h: L.epiTop - L.lumTop }
-                    : { x: w.x, y: w.y + 70 * u, w: w.w, h: w.h - 70 * u };
+                    : { x: w.x, y: w.y + 76 * u, w: w.w, h: w.h - 76 * u };
     var cw = Math.min(reg.w - 20 * u, 350 * u), pad = 14 * u, tw = cw - pad * 2;
     var lh = 19.5 * u, headH = step.icon ? 44 * u : 24 * u;
     ctx.font = font(600, 14 * u);
@@ -1746,6 +1771,7 @@
     return ['Patchy lawn', 'Too many groups went hungry.'];
   }
   function tip(sim, plantsTried, nPlant, nJunk) {
+    if (training) return 'That was practice. The real game runs 7 days at full speed, with a goal every day.';
     if (st.hungryT > 9) return 'You ran on empty for a while. Skipping every food starves you and your microbes.';
     if (sim.H >= 75 && plantsTried >= 6) return 'You fed many microbes many kinds of fiber. Variety is what builds a diverse gut.';
     if (st.fullN >= 6) return 'You were often too full. Junk takes the most room and feeds the fewest microbes.';
@@ -1769,7 +1795,7 @@
     }
     a = d + 'L' + (w - 4) + ' ' + (h - 4) + 'L4 ' + (h - 4) + 'Z';
     var ticks = '';
-    for (i = 1; i < DAYS; i++) { var tx = 4 + (w - 8) * i / DAYS; ticks += '<line x1="' + tx + '" y1="4" x2="' + tx + '" y2="' + (h - 4) + '" stroke="#2A1B3D" stroke-opacity="0.12"/>'; }
+    for (i = 1; i < st.days; i++) { var tx = 4 + (w - 8) * i / st.days; ticks += '<line x1="' + tx + '" y1="4" x2="' + tx + '" y2="' + (h - 4) + '" stroke="#2A1B3D" stroke-opacity="0.12"/>'; }
     return '<svg viewBox="0 0 ' + w + ' ' + h + '" class="spark" role="img" aria-label="Health over 7 days">' + ticks +
       '<path d="' + a + '" fill="#3DDC97" fill-opacity="0.18"/><path d="' + d + '" fill="none" stroke="#1FA971" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   }
@@ -1799,7 +1825,7 @@
         Math.round(clamp(a / 1.05, 0.03, 1) * 100) + '%;background:' + t.color + '"></em></i></div></div>';
     }).join('');
     $('endCard').innerHTML =
-      '<div class="kicker">After 7 days</div>' +
+      '<div class="kicker">' + (training ? 'Tutorial done' : 'After 7 days') + '</div>' +
       '<div class="score"><div class="ring" style="--p:' + H + ';--c:' + healthColor(H) + '"><b>' + H + '</b><small>health</small></div>' +
       '<div><h2>' + v[0] + '</h2><p>' + v[1] + '</p></div></div>' +
       '<div class="stars" aria-label="' + st.stars + ' of ' + st.goalsN + ' daily goals">' + starRow() + '<span>' + st.stars + ' of ' + st.goalsN + ' daily goals</span></div>' +
@@ -1809,7 +1835,7 @@
       (eatenHtml ? '<div class="lab2">What you ate</div><div class="ateRow">' + eatenHtml + '</div>' : '') +
       '<p class="tip">' + tip(sim, tried, nPlant, nJunk) + '</p>' +
       (training
-        ? '<button class="btn" id="fastBtn">Play at full speed</button><button class="link" id="againBtn">Replay the tutorial</button>'
+        ? '<button class="btn" id="fastBtn">Play the real game</button><button class="link" id="againBtn">Replay the tutorial</button>'
         : '<button class="btn" id="againBtn">Play again</button><button class="link" id="trainBtn">Play with the tutorial</button>') +
       '<button class="link" id="sciBtn2">The science behind the game</button>' +
       '<a class="caltech credit" href="https://sarkis.caltech.edu/" target="_blank" rel="noopener"><b>Caltech</b><i>|</i>Mazmanian Lab</a>';
@@ -1845,7 +1871,7 @@
       return;
     }
     if (b && e.clientX >= b.x && e.clientX <= b.x + b.w && e.clientY >= b.y && e.clientY <= b.y + b.h) {
-      setTraining(!training);
+      skipTutorial();
       return;
     }
     tap();
