@@ -11,6 +11,8 @@
   var DAYS = 7, DAY_LEN = 11;
   var TUTOR_DAYS = 3; // the tutorial is a short practice round, not a full week
   var READ_MORE = 4; // extra seconds each tutorial card stays up before it closes itself. A tap still closes it sooner.
+  var NIGHT = 3.5;      // seconds of night between days. The run rests and the gut takes the stage.
+  var NIGHT_TUTOR = 2;  // extra seconds for each tutorial night, so there is time to read it. A tap ends a night sooner.
   var MIN_GAP = 96;   // the least distance between two foods. They never sit one above the other.
   var GROUND = 40, CHAR_X = 66, GRAV = 1500, JUMP_V = 545;
   var LOW_Y = 19, HIGH_Y = 96, FOOD_R = 13;
@@ -80,6 +82,7 @@
     star: function () { tone(784, 790, 0.1, 'triangle', 0.13); tone(1047, 1050, 0.1, 'triangle', 0.12, 0.09); tone(1319, 1320, 0.22, 'triangle', 0.11, 0.18); },
     bump: function () { tone(160, 110, 0.12, 'sine', 0.12); },
     lesson: function () { tone(700, 720, 0.09, 'sine', 0.08); tone(930, 940, 0.14, 'sine', 0.07, 0.08); },
+    night: function () { tone(659, 659, 0.2, 'sine', 0.06); tone(494, 494, 0.36, 'sine', 0.05, 0.16); },
     day: function () { tone(523, 523, 0.12, 'sine', 0.08); tone(659, 659, 0.12, 'sine', 0.08, 0.1); tone(784, 784, 0.2, 'sine', 0.08, 0.2); },
     end: function () { [523, 659, 784, 1047].forEach(function (f, i) { tone(f, f, 0.22, 'triangle', 0.1, i * 0.12); }); }
   };
@@ -299,7 +302,7 @@
   function statusText() {
     if (st.mode !== 'play' && st.mode !== 'ending') return '';
     var full = st.stomach >= STOMACH.full ? ', full' : st.stomach < STOMACH.hungry ? ', empty' : '';
-    return 'Day ' + st.day + ' of ' + st.days + '. Gut score ' + Math.round(st.sim.H) + ' out of 100. Stomach meter ' +
+    return (st.night ? 'Night ' + st.night.n + '. The run rests. ' : 'Day ' + st.day + ' of ' + st.days + '. ') + 'Gut score ' + Math.round(st.sim.H) + ' out of 100. Stomach meter ' +
       Math.round(st.stomach / STOMACH.max * 100) + ' percent' + full + '. ' + st.sim.fed + ' of ' + NGROUPS + ' groups have food. ' + goalSpoken(st.goal);
   }
   // The full community panel shows whenever the run is not moving.
@@ -315,7 +318,8 @@
     spr.bokeh = {};
     TAXA.forEach(function (t) {
       spr.mic[t.id] = [-1, 0, 1].map(function (m) {
-        return A.sprite(46, L.mu * DPR, function (c) { A.microbe(c, t.id, m, t.color, L.mu * DPR); });
+        // drawn at 1.5 times size, so they stay sharp when the night zooms in
+        return A.sprite(46, L.mu * DPR * 1.5, function (c) { A.microbe(c, t.id, m, t.color, L.mu * DPR); });
       });
       spr.bokeh[t.id] = A.sprite(64, 1, function (c) {
         var gd = c.createRadialGradient(0, 0, 0, 0, 0, 32);
@@ -348,12 +352,14 @@
       stomach: STOMACH.start, fullN: 0, hungryT: 0, floats: [],
       goal: null, stars: 0, goalsN: 0, lastFeed: null,
       o2: [], o2Acc: 0, ox: 0, gfl: [], evN: 0, lessonN: 0, taughtN: 0, dust: [], dustAcc: 0, ate: null,
-      acc: { n: 0, div: 0, B: 0, M: 0, I: 0, hunger: 0, stuffed: 0 }
+      acc: { n: 0, div: 0, B: 0, M: 0, I: 0, hunger: 0, stuffed: 0 },
+      night: null, nightN: 0, nightFor: 0, ns: 1, dayA: null, dayEats: [], bubble: null
     };
     st.days = training ? TUTOR_DAYS : DAYS; st.runLen = st.days * DAY_LEN;
     st.nextSpawn = st.dist + 250;
     st.shownH = st.sim.H;
     st.H0 = st.sim.H;
+    st.dayA = copyA(st.sim.a);
     TAXA.forEach(function (t) {
       st.quiet[t.id] = st.sim.a[t.id] < QUIET; st.cool[t.id] = 0; st.mood[t.id] = 0; st.trend[t.id] = 0;
       var n = Math.max(1, Math.round(st.sim.a[t.id] * L.per));
@@ -593,6 +599,79 @@
     }
     updateGut(dt, live);
   }
+  /* ---------------- night: the run rests and the gut takes the stage ---------------- */
+  // The model's clock stops at night too, so the gut score is exactly what it would be without nights.
+  function copyA(a) { var o = {}, k; for (k in a) o[k] = a[k]; return o; }
+  // Does this food give this group something it uses?
+  function feedsGroup(food, id) {
+    if (food.feeds === id) return true;
+    for (var k in food.n) if (food.n[k] >= 0.3 && NUT[k] && NUT[k].feeds.indexOf(id) >= 0) return true;
+    return false;
+  }
+  function foodList(ids) {
+    var names = ids.map(function (id, i) { var nm = S.FOOD_BY_ID[id].name; return i ? nm.toLowerCase() : nm; });
+    return names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0];
+  }
+  function startNight() {
+    var sim = st.sim, up = null, down = null, lines = [], fx = {};
+    // the group that grew most today, and the one that shrank most
+    TAXA.forEach(function (t) {
+      var d = sim.a[t.id] - st.dayA[t.id];
+      if (d > 0.04 && (!up || d > up.d)) up = { id: t.id, d: d };
+      if (d < -0.04 && (!down || d < down.d)) down = { id: t.id, d: d };
+    });
+    if (up) {
+      var T = S.TAXON_BY_ID[up.id], tally = {};
+      st.dayEats.forEach(function (id) { if (feedsGroup(S.FOOD_BY_ID[id], up.id)) tally[id] = (tally[id] || 0) + 1; });
+      var ids = Object.keys(tally).sort(function (a, b) { return tally[b] - tally[a]; }).slice(0, 2);
+      lines.push({ text: ids.length ? foodList(ids) + ' fed ' + T.short + '.' : T.short + ' grew the most today.', good: up.id !== 'bilophila' });
+    }
+    if (down) {
+      var D = S.TAXON_BY_ID[down.id];
+      lines.push(down.id === 'bilophila'
+        ? { text: 'Bilophila shrank. In this model it grows on saturated fat.', good: true }
+        : { text: D.short + ' shrank. Try ' + D.needs + '.', good: false });
+    }
+    if (!lines.length) lines.push({ text: 'Your community held steady today.', good: true });
+    // the two groups gather side by side, where the zoomed view can see them
+    if (up) fx[up.id] = down ? 0.37 : 0.5;
+    if (down) fx[down.id] = up ? 0.63 : 0.5;
+    st.nightN++; st.nightFor = st.day; // one night per day
+    st.night = { t: 0, len: NIGHT + (training ? NIGHT_TUTOR : 0), n: st.nightN, up: up && up.id, down: down && down.id, lines: lines, fx: fx };
+    st.msg = null; st.msgs = []; st.ate = null; st.bubble = null;
+    sfx.night();
+    announce('Night ' + st.nightN + '. The run rests. ' + lines.map(function (l) { return l.text; }).join(' ') + ' Tap or press Space to skip.');
+  }
+  function endNight() {
+    if (!st.night) return;
+    st.night = null;
+    st.t = st.day * DAY_LEN; // dawn: the next day begins
+  }
+  function skipNight() {
+    var n = st.night;
+    if (n && n.t > 0.8 && n.t < n.len - 0.45) n.t = n.len - 0.45;
+  }
+  // 0 by day, 1 at full night, with a short fade at each end
+  function nightK() {
+    var n = st && st.night;
+    if (!n) return 0;
+    if (calm) return 1;
+    var k = clamp(Math.min(n.t / 0.5, (n.len - n.t) / 0.45), 0, 1);
+    return k * k * (3 - 2 * k);
+  }
+  // How the gut view is drawn: its scale, where its top left lands, and the panel it fills.
+  // On a phone the panel grows up over the dimmed runner. Side by side, it zooms in place.
+  var GV = null;
+  function gutView() {
+    // Paused at night, the gut goes back to its normal view so the full group list fits.
+    var g = L.gut, u = L.u, e = userPaused ? 0 : nightK(), V = { k: e, s: 1, x: g.x, y: g.y, P: { x: g.x, y: g.y, w: g.w, h: g.h } };
+    if (e <= 0) return V;
+    var zmax = L.land ? 1 + 0.32 * clamp((g.h - 380) / 280, 0, 1) : clamp((g.y + g.h - (L.world.y + 72 * u)) / g.h, 1, 1.5), s = 1 + (zmax - 1) * e;
+    V.s = s; V.x = g.x + g.w / 2 * (1 - s); V.y = g.y + g.h * (1 - s);
+    if (!L.land) V.P = { x: g.x, y: g.y + g.h * (1 - s), w: g.w, h: g.h * s };
+    return V;
+  }
+
   // Leave the tutorial and start the real game at once.
   function skipTutorial() { setTraining(false); start(); }
 
@@ -681,6 +760,7 @@
   /* ---------------- update ---------------- */
   function jump() {
     if (st.mode !== 'play' && st.mode !== 'ending') return;
+    if (st.night) return; // she is resting
     var ch = st.ch, v = JUMP_V * (0.93 + 0.07 * st.sim.H / 100);
     if (ch.ground) { ch.vy = v; ch.ground = false; ch.jumps = 1; st.jumped = true; sfx.jump(); }
     else if (ch.jumps < 2) { ch.vy = v * 0.82; ch.jumps = 2; sfx.jump2(); }
@@ -705,6 +785,7 @@
       st.ate = { food: food, t: 0 }; // named under the health panel, a fixed spot clear of the food
     }
     st.eaten[f.id] = (st.eaten[f.id] || 0) + 1;
+    st.dayEats.push(f.id);
     if (gl && !gl.done) {
       if (gl.type === 'feed' && food.feeds === gl.group) goalStep(gl);
       else if (gl.type === 'variety' && food.kind === 'plant' && !gl.seen[food.id]) { gl.seen[food.id] = true; goalStep(gl); }
@@ -728,9 +809,13 @@
         });
       }
     }
-    if (!quiet && (!st.told[food.id] || (!st.msg && !st.msgs.length))) say(food.fact, NUT[main].color, 1, food.id);
-    if (!quiet && st.clock - liveT > 5) { liveT = st.clock; announce('Ate ' + food.name + '. ' + food.fact); }
-    st.told[food.id] = true;
+    // At night the card speaks for the gut, so a food that lands then stays quiet.
+    var loud = !quiet && !st.night;
+    if (loud && (!st.told[food.id] || (!st.msg && !st.msgs.length))) say(food.fact, NUT[main].color, 1, food.id);
+    if (loud && st.clock - liveT > 5) { liveT = st.clock; announce('Ate ' + food.name + '. ' + food.fact); }
+    // A bubble by the runner shows who this food fed, so you see it without looking away.
+    if (loud && st.mode === 'play') st.bubble = { mic: food.feeds, food: food.id, junk: food.kind === 'junk', t: 0 };
+    if (!st.night) st.told[food.id] = true;
   }
 
   function update(dt) {
@@ -748,39 +833,57 @@
 
     // A lesson freezes the run. The gut keeps moving.
     if (st.lesson) { updateLesson(dt); return; }
-    if (st.lessonCool > 0) st.lessonCool -= dt;
-    if (st.lessonQ.length) {
-      if (st.mode !== 'play') {
-        st.lessonQ.forEach(function (q) { if (q.food) st.digest.push({ food: q.food, t: 0 }); });
-        st.lessonQ = [];
-      } else {
-        var q = st.lessonQ[0];
-        q.delay -= dt;
-        if (q.delay <= 0 && (q.tour || (ch.ground && (q.food || st.lessonCool <= 0)))) { st.lessonQ.shift(); openLesson(q); return; }
+    // At night the run rests. The gut keeps moving, and the model's clock waits.
+    if (st.night) { st.night.t += dt; if (st.night.t >= st.night.len) endNight(); }
+    var night = !!st.night;
+    if (!night) {
+      if (st.lessonCool > 0) st.lessonCool -= dt;
+      if (st.lessonQ.length) {
+        if (st.mode !== 'play') {
+          st.lessonQ.forEach(function (q) { if (q.food) st.digest.push({ food: q.food, t: 0 }); });
+          st.lessonQ = [];
+        } else {
+          var q = st.lessonQ[0];
+          q.delay -= dt;
+          if (q.delay <= 0 && (q.tour || (ch.ground && (q.food || st.lessonCool <= 0)))) { st.lessonQ.shift(); openLesson(q); return; }
+        }
       }
     }
 
     // Training slows the world. Full speed ramps up over the week.
     st.ts += ((training ? SLOW : 1) - st.ts) * Math.min(1, dt * 2.5);
-    var wdt = dt * st.ts;
-    st.t += dt;
+    // The world eases to a stop for the night, and back up to speed at dawn.
+    st.ns = night ? Math.max(0, st.ns - dt * 2.6) : Math.min(1, st.ns + dt * 2.2);
+    var wdt = dt * st.ts, mdt = wdt * st.ns;
+    if (!night) {
+      st.t += dt;
+      // The day is over. Night comes next, once any tutorial card has had its turn.
+      var dayEnd = st.day * DAY_LEN;
+      if (st.mode === 'play' && st.day < st.days && st.nightFor !== st.day && st.t >= dayEnd) {
+        st.t = dayEnd - 1e-4;
+        if (!st.lessonQ.length) { startNight(); night = true; }
+      }
+    }
     var day = Math.min(st.days, Math.floor(st.t / DAY_LEN) + 1);
     if (day !== st.day && st.mode === 'play') {
       st.day = day; st.banner = { text: 'Day ' + day, t: 0 }; sfx.day();
+      st.dayA = copyA(sim.a); st.dayEats = [];
       st.goal = newGoal(day);
       if (st.goal) tell('goal', "Today's goal", 'Each day has one goal. Finish it to earn a star.', '', '#FFD86B', { hole: 'goal', card: 'gut', ev: 'rule' });
       announce('Day ' + day + '. ' + goalSpoken(st.goal));
     }
     var target = training ? 122 : fastSpeed(clamp(st.t / st.runLen, 0, 1));
     st.speed += (target - st.speed) * Math.min(1, dt * 1.5);
-    st.dist += st.speed * wdt;
-    // Your stomach empties as you run. Empty for too long and health suffers.
-    st.stomach = Math.max(0, st.stomach - STOMACH.drain * wdt);
-    sim.hunger = clamp((STOMACH.hungry - st.stomach) / STOMACH.hungry, 0, 1);
-    sim.stuffed = clamp((st.stomach - STOMACH.full) / (STOMACH.max - STOMACH.full), 0, 1);
-    if (st.stomach < STOMACH.hungry) st.hungryT += dt;
+    st.dist += st.speed * mdt;
+    if (!night) {
+      // Your stomach empties as you run. Empty for too long and health suffers. At night it holds still.
+      st.stomach = Math.max(0, st.stomach - STOMACH.drain * wdt);
+      sim.hunger = clamp((STOMACH.hungry - st.stomach) / STOMACH.hungry, 0, 1);
+      sim.stuffed = clamp((st.stomach - STOMACH.full) / (STOMACH.max - STOMACH.full), 0, 1);
+      if (st.stomach < STOMACH.hungry) st.hungryT += dt;
+    }
     if (st.goal && st.goal.pulse > 0) st.goal.pulse -= dt * 3;
-    ch.phase += wdt * (9 + 3 * sim.H / 100) * Math.pow(st.speed / 122, 0.6);
+    ch.phase += mdt * (9 + 3 * sim.H / 100) * Math.pow(st.speed / 122, 0.6);
     if (!ch.ground) {
       ch.vy -= GRAV * wdt; ch.y += ch.vy * wdt;
       if (ch.y <= 0) {
@@ -790,7 +893,7 @@
     }
     if (ch.squash > 0) ch.squash -= dt * 6;
 
-    if (st.t < st.runLen - 2.6) while (st.nextSpawn < st.dist + L.vw + 40) spawnGroup();
+    if (!night && st.t < st.runLen - 2.6) while (st.nextSpawn < st.dist + L.vw + 40) spawnGroup();
 
     for (i = st.foods.length - 1; i >= 0; i--) {
       var f = st.foods[i], sx = CHAR_X + f.x - st.dist;
@@ -811,20 +914,23 @@
       if (st.digest[i].t <= 0) { arrive(st.digest[i].food); st.digest.splice(i, 1); }
     }
 
-    sim.step(dt);
-    var ac = st.acc; ac.n++; ac.div += sim.div; ac.B += sim.B; ac.M += sim.M; ac.I += sim.I; ac.hunger += sim.hunger; ac.stuffed += sim.stuffed;
+    if (!night) {
+      sim.step(dt);
+      var ac = st.acc; ac.n++; ac.div += sim.div; ac.B += sim.B; ac.M += sim.M; ac.I += sim.I; ac.hunger += sim.hunger; ac.stuffed += sim.stuffed;
+      st.histT -= dt;
+      if (st.histT <= 0) { st.histT = 0.5; st.hist.push(sim.H); }
+      milestones();
+    }
     st.shownH += (sim.H - st.shownH) * Math.min(1, dt * 6);
-    st.histT -= dt;
-    if (st.histT <= 0) { st.histT = 0.5; st.hist.push(sim.H); }
-    milestones();
     updateGut(dt, true);
 
     for (i = st.floats.length - 1; i >= 0; i--) { st.floats[i].t += dt; if (st.floats[i].t > 1.3) st.floats.splice(i, 1); }
     if (st.ate) { st.ate.t += dt; if (st.ate.t > 1.7) st.ate = null; }
+    if (st.bubble) { st.bubble.t += dt; if (st.bubble.t > 1.7) st.bubble = null; }
     // dust at the runner's heels
-    st.dustAcc += wdt;
+    st.dustAcc += mdt;
     if (ch.ground && st.dustAcc > 0.2) { st.dustAcc = 0; st.dust.push({ x: CHAR_X - 7, y: 1.5, t: 0, r: rnd(2, 3.2) }); }
-    for (i = st.dust.length - 1; i >= 0; i--) { var du = st.dust[i]; du.t += dt; du.x -= st.speed * wdt * 0.5; if (du.t > 0.45) st.dust.splice(i, 1); }
+    for (i = st.dust.length - 1; i >= 0; i--) { var du = st.dust[i]; du.t += dt; du.x -= st.speed * mdt * 0.5; if (du.t > 0.45) st.dust.splice(i, 1); }
     if (st.banner) { st.banner.t += dt; if (st.banner.t > 1.6) st.banner = null; }
 
     if (st.mode === 'play' && st.t >= st.runLen) {
@@ -850,7 +956,7 @@
       });
     }
     var reach = 150 * u; reach *= reach;
-    var focus = st.lesson && st.lesson.steps[st.lesson.i].taxa;
+    var focus = st.lesson && st.lesson.steps[st.lesson.i].taxa, nfx = st.night && st.night.fx;
     for (i = st.agents.length - 1; i >= 0; i--) {
       ag = st.agents[i]; T = S.TAXON_BY_ID[ag.tax];
       if (ag.born < 1) ag.born = Math.min(1, ag.born + dt * 2.6);
@@ -892,6 +998,11 @@
         var fdx = g.w / 2 - ag.x, fdy = (Math.max(z.lo, L.fullTop + 34 * u) + z.hi) / 2 - ag.y, fr = Math.min(g.w * 0.3, 95 * u), fh = Math.min((z.hi - z.lo) * 0.3, 55 * u);
         if (Math.abs(fdx) > fr) vx += (fdx - (fdx > 0 ? fr : -fr)) * 1.4;
         if (Math.abs(fdy) > fh) vy += (fdy - (fdy > 0 ? fh : -fh)) * 1.4;
+      }
+      if (nfx && nfx[ag.tax] != null && ag.tax !== 'akk' && !ag.dying) {
+        var ndx = g.w * nfx[ag.tax] - ag.x, ndy = z.lo + (z.hi - z.lo) * 0.62 - ag.y, nr = g.w * 0.11, nh = (z.hi - z.lo) * 0.18;
+        if (Math.abs(ndx) > nr) vx += (ndx - (ndx > 0 ? nr : -nr)) * 1.4;
+        if (Math.abs(ndy) > nh) vy += (ndy - (ndy > 0 ? nh : -nh)) * 1.4;
       }
       var lo = z.lo, hi = z.hi;
       if (ag.tax === 'akk') { hi = L.yA(ag.x) - 8 * u; lo = Math.min(mucAt(ag.x) + 3 * u, hi - 8 * u); }
@@ -1056,7 +1167,7 @@
       A.rr(ctx, i * lane + 26 - st.dist, G + 29, 14, 2.2, 1.1); ctx.fill();
     }
     // speed lines once the pace picks up
-    var rush = clamp((st.speed * st.ts - 160) / 60, 0, 1);
+    var rush = clamp((st.speed * st.ts * st.ns - 160) / 60, 0, 1);
     if (rush > 0 && !calm) {
       ctx.strokeStyle = 'rgba(255,255,255,' + (0.5 * rush) + ')'; ctx.lineWidth = 1.4; ctx.lineCap = 'round';
       for (i = 0; i < 6; i++) {
@@ -1119,8 +1230,10 @@
     ctx.save();
     ctx.translate(CHAR_X, cy);
     if (ch.squash > 0 && !calm) ctx.scale(1 + ch.squash * 0.1, 1 - ch.squash * 0.12);
-    A.runner(ctx, { phase: ch.phase, air: !ch.ground, vy: ch.vy, health: st.shownH / 100, blink: ch.blink > 0, t: st.clock });
+    var nk = nightK();
+    A.runner(ctx, { phase: ch.phase, air: !ch.ground, vy: ch.vy, health: st.shownH / 100, blink: ch.blink > 0 || nk > 0.6, t: st.clock, rest: playing ? 1 - st.ns : 0 });
     ctx.restore();
+    if (st.bubble) drawBubble(G, ch);
     // eaten food flies to the mouth
     for (i = 0; i < st.pops.length; i++) {
       var pp = st.pops[i], k = pp.t / 0.24;
@@ -1143,11 +1256,78 @@
       }
       ctx.globalAlpha = 1;
     }
+    if (nk > 0) drawNightSky(nk, G, cy);
     ctx.restore();
 
     L.lens = { x: w.x + (CHAR_X + 2.5) * s, y: w.y + w.h + (cy - 33) * s };
   }
 
+
+  // The microbe a food just fed floats up out of the runner's gut window.
+  function drawBubble(G, ch) {
+    var b = st.bubble, t = b.t, life = 1.7, u = L.u, i;
+    var al = clamp(t / 0.12, 0, 1) * clamp((life - t) / 0.35, 0, 1), pk = calm ? 1 : Math.max(0.2, easeOutBack(clamp(t / 0.3, 0, 1)));
+    var mx = CHAR_X + 1.5, my = G - ch.y - 32, drift = calm ? 0 : t;
+    // stay under the score panel when she jumps high
+    var top = -L.vh + 92 * u / L.s + 18;
+    var bx = CHAR_X - 31 - drift * 5, by = Math.max(G - ch.y - 76 - drift * 7, top);
+    var col = b.junk ? '#FF7A6B' : '#3DDC97', r = 16.5 * pk;
+    ctx.save(); ctx.globalAlpha = al;
+    for (i = 1; i <= 2; i++) {
+      var k = i / 3, dr = (1.6 + i * 1.3) * pk;
+      ctx.beginPath(); ctx.arc(mx + (bx - mx) * k, my + (by - my) * k, dr, 0, TAU);
+      ctx.fillStyle = '#FFFDF8'; ctx.fill(); ctx.strokeStyle = A.OUT; ctx.lineWidth = 1.2; ctx.stroke();
+    }
+    ctx.beginPath(); ctx.arc(bx, by, r, 0, TAU); ctx.fillStyle = '#FFFDF8'; ctx.fill();
+    ctx.strokeStyle = A.OUT; ctx.lineWidth = 1.7; ctx.stroke();
+    ctx.beginPath(); ctx.arc(bx, by, Math.max(0.5, r - 2.6), 0, TAU); ctx.strokeStyle = col; ctx.lineWidth = 2.2; ctx.stroke();
+    if (b.mic) {
+      ctx.drawImage(spr.mic[b.mic][2], bx - 15 * pk, by - 15 * pk, 30 * pk, 30 * pk);
+      // an arrow: this group goes up
+      var ax = bx + r * 0.78, ay = by - r * 0.72;
+      ctx.beginPath(); ctx.arc(ax, ay, 6.2, 0, TAU); ctx.fillStyle = col; ctx.fill(); ctx.strokeStyle = A.OUT; ctx.lineWidth = 1.2; ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(ax, ay - 3.4); ctx.lineTo(ax - 3.2, ay + 1.6); ctx.lineTo(ax + 3.2, ay + 1.6); ctx.closePath();
+      ctx.fillStyle = '#FFFFFF'; ctx.fill();
+    } else {
+      // nothing in the gut uses this food
+      ctx.globalAlpha = al * 0.55;
+      ctx.drawImage(spr.food[b.food], bx - 12 * pk, by - 12 * pk, 24 * pk, 24 * pk);
+      ctx.globalAlpha = al;
+      ctx.strokeStyle = '#8E7F88'; ctx.lineWidth = 2.4; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(bx - 6, by - 6); ctx.lineTo(bx + 6, by + 6); ctx.moveTo(bx + 6, by - 6); ctx.lineTo(bx - 6, by + 6); ctx.stroke();
+    }
+    ctx.restore();
+  }
+  // A crescent moon. The bite is cut out, so it sits on any background.
+  function moon(x, y, r) {
+    ctx.save();
+    ctx.beginPath(); ctx.rect(x - r * 2, y - r * 2, r * 4, r * 4); ctx.arc(x + r * 0.48, y - r * 0.28, r * 0.84, 0, TAU); ctx.clip('evenodd');
+    ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fillStyle = '#FFE9A8'; ctx.fill();
+    ctx.restore();
+  }
+  // Night over the runner's world: the sky dims, stars come out, she sleeps standing up.
+  function drawNightSky(nk, G, cy) {
+    var VW = L.vw, VH = L.vh, i;
+    ctx.save();
+    ctx.fillStyle = 'rgba(16,14,46,' + (0.66 * nk) + ')'; ctx.fillRect(0, -VH, VW, VH);
+    ctx.fillStyle = '#FFF6E0';
+    for (i = 0; i < 18; i++) {
+      var sx = hash(i * 3 + 1) * VW, sy = -VH + 10 + hash(i * 7 + 2) * (VH - GROUND - 96);
+      ctx.globalAlpha = nk * (calm ? 0.75 : 0.5 + 0.4 * Math.sin(st.clock * 2.2 + i * 1.7));
+      ctx.beginPath(); ctx.arc(sx, sy, 0.8 + hash(i + 9) * 1.1, 0, TAU); ctx.fill();
+    }
+    ctx.globalAlpha = nk;
+    if (L.land) moon(VW * 0.82, -VH + 128, 11); else moon(VW * 0.56, -VH + 50, 11);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+    for (i = 0; i < 3; i++) {
+      var zt = calm ? i / 3 : (st.clock * 0.6 + i / 3) % 1;
+      ctx.globalAlpha = nk * Math.sin(Math.PI * zt);
+      ctx.font = fontD(900, 11 + i * 2.5); ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(16,14,46,0.9)';
+      var zx = CHAR_X + 12 + zt * 14, zy = cy - 54 - zt * 26;
+      ctx.strokeText('z', zx, zy); ctx.fillStyle = '#FFF6E0'; ctx.fillText('z', zx, zy);
+    }
+    ctx.restore();
+  }
 
   /* ---------------- drawing: HUD ---------------- */
   function pill(x, y, w, h, fill, stroke) {
@@ -1216,12 +1396,13 @@
     }
 
     // What you just ate, in a fixed spot under the panel.
-    if (st.ate && !st.lesson) {
+    var dayK = clamp(1 - 2 * nightK(), 0, 1); // the day's widgets are gone before the night card arrives
+    if (st.ate && !st.lesson && dayK > 0.01) {
       var at = st.ate.t, aa = clamp(at / 0.14, 0, 1) * clamp((1.7 - at) / 0.3, 0, 1), afood = st.ate.food, junk = afood.kind === 'junk';
       ctx.font = fontD(800, 12.5 * u); var w1 = ctx.measureText(afood.name).width;
       ctx.font = font(700, 11.5 * u); var w2 = ctx.measureText(afood.key).width;
       var aw = Math.min(26 * u + w1 + 6 * u + w2 + 11 * u, w.w - pad * 2), ay = py + ph + 5 * u + (calm ? 0 : (1 - clamp(at / 0.14, 0, 1)) * -6);
-      ctx.save(); ctx.globalAlpha = aa;
+      ctx.save(); ctx.globalAlpha = aa * dayK;
       panel(px, ay, aw, 23 * u, 11.5 * u, junk ? 'rgba(255,138,122,0.85)' : 'rgba(91,240,165,0.8)');
       ctx.drawImage(spr.food[afood.id], px + 3 * u, ay + 1.5 * u, 20 * u, 20 * u);
       ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
@@ -1234,7 +1415,7 @@
     var sr = 15 * u, sx = w.x + w.w - pad - sr, dw = 84 * u, dh = 30 * u, dx = sx - sr - 7 * u - 37 * u - dw; // left of the Pause and Sound buttons
     panel(dx, py, dw, dh, 12 * u);
     ctx.font = fontD(800, 12.5 * u); ctx.textAlign = 'center'; ctx.fillStyle = '#FFFFFF';
-    ctx.fillText('Day ' + st.day + ' of ' + st.days, dx + dw / 2, py + 10.5 * u);
+    ctx.fillText(st.night ? 'Night ' + st.night.n : 'Day ' + st.day + ' of ' + st.days, dx + dw / 2, py + 10.5 * u);
     var pg = 2.4 * u, pwid = (dw - 20 * u - pg * (st.days - 1)) / st.days, prog = clamp((st.t % DAY_LEN) / DAY_LEN, 0, 1);
     for (i = 0; i < st.days; i++) {
       var pxx = dx + 10 * u + i * (pwid + pg), pyy = py + 20.5 * u;
@@ -1256,6 +1437,9 @@
     var nf = null, hints = HINTS_T;
     for (i = 0; i < st.foods.length; i++) if (CHAR_X + st.foods[i].x - st.dist > CHAR_X - 14) { nf = st.foods[i]; break; }
     var hint = !training ? null : nf && nf.g < hints.length ? hints[nf.g] : (!st.jumped && st.t < 2.5 ? hints[0] : null);
+    L.goalRect = null;
+    if (dayK <= 0.01) return;
+    ctx.save(); ctx.globalAlpha = dayK;
     if (hint && st.mode === 'play' && !st.lesson) {
       fitFont(hint, w.w - 60 * u, 800, 14 * u, 11 * u); ctx.textAlign = 'center';
       var hw2 = ctx.measureText(hint).width + 26 * u, hx = w.x + w.w / 2 + 12 * u, hy = w.y + w.h - (GROUND * L.s) / 2;
@@ -1264,6 +1448,7 @@
       ctx.fillStyle = '#FFFFFF'; ctx.fillText(hint, hx, hy + 1);
       L.goalRect = null;
     } else drawGoal();
+    ctx.restore();
   }
 
   function star5(x, y, r, col) {
@@ -1336,14 +1521,15 @@
     var mucTop = L.surfMin - L.mucMax * sim.M;
     var rad = L.land ? 0 : 20 * u;
     var lumLow = A.mixHex('#F8DFDD', '#EBA5A9', ox);
+    var V = GV = gutView(), P = V.P, nk = V.k;
     ctx.save();
-    if (rad) { ctx.fillStyle = '#E7CD98'; ctx.fillRect(g.x, g.y, g.w, rad); }
+    if (rad && !nk) { ctx.fillStyle = '#E7CD98'; ctx.fillRect(g.x, g.y, g.w, rad); }
     ctx.beginPath();
-    ctx.moveTo(g.x, g.y + g.h); ctx.lineTo(g.x, g.y + rad); ctx.quadraticCurveTo(g.x, g.y, g.x + rad, g.y);
-    ctx.lineTo(g.x + g.w - rad, g.y); ctx.quadraticCurveTo(g.x + g.w, g.y, g.x + g.w, g.y + rad);
-    ctx.lineTo(g.x + g.w, g.y + g.h); ctx.closePath();
+    ctx.moveTo(P.x, P.y + P.h); ctx.lineTo(P.x, P.y + rad); ctx.quadraticCurveTo(P.x, P.y, P.x + rad, P.y);
+    ctx.lineTo(P.x + P.w - rad, P.y); ctx.quadraticCurveTo(P.x + P.w, P.y, P.x + P.w, P.y + rad);
+    ctx.lineTo(P.x + P.w, P.y + P.h); ctx.closePath();
     ctx.clip();
-    ctx.translate(g.x, g.y);
+    gutT();
 
     // Lumen: pale and oxygen-poor when the gut is healthy.
     var lg = ctx.createLinearGradient(0, L.lumTop - 20 * u, 0, E0);
@@ -1408,7 +1594,7 @@
       ctx.strokeStyle = '#8A5200'; ctx.lineWidth = 1; ctx.stroke();
     }
     drawAgents(false);
-    ctx.setTransform(DPR, 0, 0, DPR, DPR * g.x, DPR * g.y);
+    gutT();
 
     // Mucus: a gel that keeps microbes off the lining. It rests on the surface and fills the crypts.
     var rag = sim.starve * 3.2 * u;
@@ -1424,7 +1610,7 @@
     for (x = 6; x <= g.w + 6; x += 6) ctx.lineTo(x, mucY(x));
     ctx.strokeStyle = 'rgba(52,128,150,0.85)'; ctx.lineWidth = 1.5 * u; ctx.stroke();
     drawAgents(true);
-    ctx.setTransform(DPR, 0, 0, DPR, DPR * g.x, DPR * g.y);
+    gutT();
 
     drawCells();
     // oxygen that got through
@@ -1445,7 +1631,8 @@
     }
     ctx.globalAlpha = 1;
 
-    // labels
+    // labels. At night the zoom crops the edges, so they step aside.
+    ctx.globalAlpha = clamp(1 - 2 * nk, 0, 1);
     var thin = sim.M < 0.42, lx = g.w - 8 * u;
     var mlab = thin ? 'mucus barrier is thin' : 'mucus barrier', mly = Math.min(L.yA(lx) - 7 * u, (mucAt(lx) + L.yA(lx)) / 2 + 1);
     ctx.font = font(800, 11.5 * u); ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
@@ -1465,22 +1652,31 @@
     var vly = L.vessel.y + L.vessel.ry + 11 * u;
     if (vly < g.h - 4 * u) ctx.fillText('blood vessel', L.vessel.x, vly);
 
-    drawGutHeader();
-    drawMsg();
+    // the header and notes are never zoomed. At night they make room for the night card.
+    ctx.setTransform(DPR, 0, 0, DPR, DPR * g.x, DPR * g.y);
+    HA = userPaused ? 1 : clamp(1 - 2 * nk, 0, 1);
+    ctx.globalAlpha = HA;
+    if (HA > 0.01) { drawGutHeader(); drawMsg(); }
+    ctx.globalAlpha = 1; HA = 1;
     ctx.restore();
     // gold rim
     ctx.strokeStyle = '#FFC857'; ctx.lineWidth = 3; ctx.lineCap = 'round';
     ctx.beginPath();
     if (L.land) { ctx.moveTo(g.x + 1.5, g.y); ctx.lineTo(g.x + 1.5, g.y + g.h); }
     else {
-      ctx.moveTo(g.x + 1.5, g.y + rad + 10 * u); ctx.lineTo(g.x + 1.5, g.y + rad);
-      ctx.quadraticCurveTo(g.x + 1.5, g.y + 1.5, g.x + rad, g.y + 1.5);
-      ctx.lineTo(g.x + g.w - rad, g.y + 1.5);
-      ctx.quadraticCurveTo(g.x + g.w - 1.5, g.y + 1.5, g.x + g.w - 1.5, g.y + rad);
-      ctx.lineTo(g.x + g.w - 1.5, g.y + rad + 10 * u);
+      var ry = P.y;
+      ctx.moveTo(g.x + 1.5, ry + rad + 10 * u); ctx.lineTo(g.x + 1.5, ry + rad);
+      ctx.quadraticCurveTo(g.x + 1.5, ry + 1.5, g.x + rad, ry + 1.5);
+      ctx.lineTo(g.x + g.w - rad, ry + 1.5);
+      ctx.quadraticCurveTo(g.x + g.w - 1.5, ry + 1.5, g.x + g.w - 1.5, ry + rad);
+      ctx.lineTo(g.x + g.w - 1.5, ry + rad + 10 * u);
     }
     ctx.stroke();
   }
+
+  // Gut-local drawing goes through the current view: plain by day, zoomed at night.
+  var HA = 1; // how much of the gut header shows
+  function gutT() { ctx.setTransform(DPR * GV.s, 0, 0, DPR * GV.s, DPR * GV.x, DPR * GV.y); }
 
   // A blood vessel in cross-section: a ring of lining cells around the blood.
   function drawVessel() {
@@ -1551,7 +1747,8 @@
       // a dividing cell stretches, then snaps back as the halves part
       var st2 = ag.fis > 0 ? Math.sin(Math.PI * clamp(ag.fis, 0, 1)) : 0, kx = k * (1 + 0.42 * st2), ky = k * (1 - 0.16 * st2);
       var w = (ag.rot0 || 0) + Math.sin(st.clock * 1.4 + ag.ph) * 0.2, c = Math.cos(w), sn = Math.sin(w);
-      ctx.setTransform(DPR * c * kx, DPR * sn * kx, -DPR * sn * ky, DPR * c * ky, DPR * (g.x + ag.x), DPR * (g.y + ag.y));
+      var zs = DPR * GV.s;
+      ctx.setTransform(zs * c * kx, zs * sn * kx, -zs * sn * ky, zs * c * ky, DPR * (GV.x + ag.x * GV.s), DPR * (GV.y + ag.y * GV.s));
       ctx.globalAlpha = al;
       ctx.drawImage(spr.mic[ag.tax][ag.dying ? 0 : mood + 1], -size / 2, -size / 2, size, size);
     }
@@ -1573,7 +1770,7 @@
 
     if (k < 0.5) {
       // During play: only what you can act on. Who is low, and two key signals.
-      ctx.save(); ctx.globalAlpha = clamp(1 - 2 * k, 0, 1);
+      ctx.save(); ctx.globalAlpha = clamp(1 - 2 * k, 0, 1) * HA;
       var low = TAXA.filter(function (t) { return t.id !== 'bilophila' && sim.a[t.id] < FED; }), y = 32 * u, x = pad + 7 * u, ic = 19 * u;
       ctx.textAlign = 'left'; ctx.font = font(800, 12 * u);
       if (low.length) {
@@ -1593,14 +1790,14 @@
     }
     if (k <= 0.5) return;
     k = clamp(2 * k - 1, 0, 1);
-    ctx.save(); ctx.globalAlpha = k;
+    ctx.save(); ctx.globalAlpha = k * HA;
 
     // Paused or teaching: every group, its bar, and its "has food" line.
     var cw = (g.w - pad * 2) / L.cols, ic2 = 19 * u;
     for (i = 0; i < TAXA.length; i++) {
       var t = TAXA[i], col = i % L.cols, row = (i / L.cols) | 0;
       var cxp = pad + col * cw, cyp = L.legY + row * L.rowH, a = sim.a[t.id], q = a < QUIET;
-      ctx.globalAlpha = (q ? 0.5 : 1) * k;
+      ctx.globalAlpha = (q ? 0.5 : 1) * k * HA;
       ctx.drawImage(spr.mic[t.id][1], cxp - 1 * u, cyp + (L.rowH - ic2) / 2 - 1 * u, ic2, ic2);
       var nx = cxp + ic2 + 1 * u, nw = cw - ic2 - 5 * u, bwid = nw - 11 * u;
       ctx.textAlign = 'left'; ctx.fillStyle = '#33151C';
@@ -1609,7 +1806,7 @@
       ctx.fillStyle = track; A.rr(ctx, nx, cyp + 14.5 * u, bwid, 4.6 * u, 2.3 * u); ctx.fill();
       ctx.fillStyle = t.color; A.rr(ctx, nx, cyp + 14.5 * u, Math.max(4.6 * u, bwid * clamp(a / 1.05, 0, 1)), 4.6 * u, 2.3 * u); ctx.fill();
       if (t.id !== 'bilophila') { ctx.fillStyle = 'rgba(51,21,28,0.8)'; ctx.fillRect(nx + bwid * FED / 1.05 - 0.75, cyp + 13 * u, 1.5, 7.6 * u); }
-      ctx.globalAlpha = k;
+      ctx.globalAlpha = k * HA;
       if (st.goal && !st.goal.done && st.goal.group === t.id) {
         A.rr(ctx, cxp - 3 * u, cyp - 0.5 * u, cw - 1 * u, L.rowH - 1 * u, 6 * u); ctx.strokeStyle = '#E39A00'; ctx.lineWidth = 2.2; ctx.stroke();
       }
@@ -1648,7 +1845,7 @@
     bw += 34 * u + (ic ? ic - 6 * u : 0);
     var bh = Math.max(lines.length * lh + 12 * u, ic + 8 * u), x = (g.w - bw) / 2;
     var y = hdrBottom() + 6 * u + (calm ? 0 : (1 - easeOutBack(m.age / 0.25)) * -8);
-    ctx.save(); ctx.globalAlpha = al;
+    ctx.save(); ctx.globalAlpha = al * HA;
     A.rr(ctx, x, y, bw, bh, Math.min(bh / 2, 15 * u)); ctx.fillStyle = 'rgba(20,12,36,0.9)'; ctx.fill();
     ctx.strokeStyle = m.color; ctx.lineWidth = 1.5; ctx.stroke();
     var tx = x + 23 * u;
@@ -1661,6 +1858,95 @@
     ctx.fillStyle = '#FFFFFF'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
     var ty = y + (bh - lines.length * lh) / 2;
     lines.forEach(function (l, i) { ctx.fillText(l, tx, ty + lh * (i + 0.5) + 0.5); });
+    ctx.restore();
+  }
+
+  // The night card says what changed today. Rings mark the group that grew most and the one that shrank most.
+  // On a phone the card sits at the top of the zoomed gut. Side by side, it sits over the resting runner.
+  function drawNight() {
+    var n = st.night;
+    var e = GV ? clamp(2 * GV.k - 1, 0, 1) : 0; // arrives once the day's widgets have gone
+    if (!n || e <= 0.01) return;
+    var V = GV, P = V.P, g = L.gut, w = L.world, u = L.u, sim = st.sim, i;
+    var R = L.land ? { x: w.x, y: w.y + 78 * u, w: w.w } : { x: P.x, y: P.y + 10 * u, w: P.w };
+    var cw = Math.min(R.w - 24 * u, 340 * u), pad = 13 * u, lh = 18.5 * u, rows = [];
+    ctx.save();
+    ctx.globalAlpha = e;
+    ctx.font = font(700, 13.5 * u);
+    n.lines.forEach(function (l) {
+      wrap(l.text, cw - pad * 2 - 14 * u).forEach(function (s, j) { rows.push({ s: s, good: l.good, dot: j === 0 }); });
+    });
+    var headH = 22 * u, ch = pad + headH + 6 * u + rows.length * lh + 26 * u;
+    var cx = R.x + (R.w - cw) / 2, cy = R.y + (calm ? 0 : (1 - e) * -10 * u);
+    var labelY = L.land ? P.y + 22 * u : cy + ch + 20 * u, both = !!(n.up && n.down);
+
+    // rings and labels first, inside the gut panel, so the card always sits on top
+    ctx.save();
+    ctx.beginPath(); ctx.rect(P.x, P.y, P.w, P.h); ctx.clip();
+    [n.up, n.down].forEach(function (id, j) {
+      if (!id) return;
+      var T = S.TAXON_BY_ID[id], grew = j === 0, good = grew !== (id === 'bilophila'), col = good ? '#3DDC97' : '#FF7A6B';
+      var fxp = V.x + g.w * (n.fx[id] || 0.5) * V.s, near = null, nd = 1e12, rad = 0;
+      for (i = 0; i < st.agents.length; i++) {
+        var ag = st.agents[i];
+        if (ag.tax !== id || ag.dying) continue;
+        var sx = V.x + ag.x * V.s, sy = V.y + ag.y * V.s, rr2 = (16 + 2 * Math.sin(st.clock * 6 + ag.ph)) * u * V.s;
+        ctx.beginPath(); ctx.arc(sx, sy, rr2, 0, TAU); ctx.strokeStyle = T.color; ctx.lineWidth = 2.4 * u; ctx.stroke();
+        var dd = (sx - fxp) * (sx - fxp) + (sy - labelY) * (sy - labelY) * 0.3;
+        if (sy > labelY + 34 * u && sx > P.x && sx < P.x + P.w && dd < nd) { nd = dd; near = { x: sx, y: sy }; rad = rr2; }
+      }
+      var n0 = Math.max(1, Math.round(st.dayA[id] * L.per)), n1 = Math.max(1, Math.round(sim.a[id] * L.per));
+      var label = T.short + (n0 !== n1 ? '  ' + n0 + ' → ' + n1 : '');
+      ctx.font = font(800, 12.5 * u);
+      var lw = ctx.measureText(label).width + 34 * u, lx, ly = labelY;
+      if (both) lx = grew ? clamp(fxp, P.x + lw / 2 + 6, P.x + P.w / 2 - lw / 2 - 4) : clamp(fxp, P.x + P.w / 2 + lw / 2 + 4, P.x + P.w - lw / 2 - 6);
+      else lx = clamp(fxp, P.x + lw / 2 + 6, P.x + P.w - lw / 2 - 6);
+      if (near) {
+        // a dashed line from the label to the nearest member of the group
+        var ddx = near.x - lx, ddy = near.y - (ly + 11 * u), dl = Math.sqrt(ddx * ddx + ddy * ddy);
+        if (dl > rad + 6) {
+          ctx.setLineDash([4 * u, 4 * u]); ctx.strokeStyle = col; ctx.lineWidth = 1.6 * u;
+          ctx.beginPath(); ctx.moveTo(lx, ly + 11 * u); ctx.lineTo(near.x - ddx / dl * rad, near.y - ddy / dl * rad); ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      }
+      pill(lx - lw / 2, ly - 11 * u, lw, 22 * u, 'rgba(20,12,36,0.92)', col);
+      ctx.fillStyle = '#FFFFFF'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      ctx.fillText(label, lx - lw / 2 + 11 * u, ly + 0.5);
+      var ax = lx + lw / 2 - 12 * u, d = grew ? -1 : 1;
+      ctx.beginPath(); ctx.moveTo(ax, ly + d * 4 * u); ctx.lineTo(ax - 4 * u, ly - d * 3 * u); ctx.lineTo(ax + 4 * u, ly - d * 3 * u); ctx.closePath();
+      ctx.fillStyle = col; ctx.fill();
+    });
+    ctx.restore();
+
+    // the card
+    A.rr(ctx, cx, cy, cw, ch, 16 * u); ctx.fillStyle = 'rgba(20,12,36,0.94)'; ctx.fill();
+    ctx.strokeStyle = 'rgba(255,216,107,0.7)'; ctx.lineWidth = 1.5; ctx.stroke();
+    var ty = cy + pad + headH / 2 - 2 * u;
+    moon(cx + pad + 8 * u, ty, 8 * u);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.font = fontD(900, 17 * u); ctx.fillStyle = '#FFF6E0';
+    var title = 'Night ' + n.n, tx = cx + pad + 22 * u;
+    ctx.fillText(title, tx, ty + 1);
+    tx += ctx.measureText(title).width + 9 * u;
+    var room = cx + cw - pad - tx;
+    if (room > 90 * u) {
+      fitFont('The run rests. Watch your gut.', room, 700, 12.5 * u, 11);
+      ctx.fillStyle = 'rgba(255,246,224,0.7)'; ctx.fillText('The run rests. Watch your gut.', tx, ty + 1);
+    }
+    var ry = cy + pad + headH + 6 * u;
+    ctx.font = font(700, 13.5 * u);
+    rows.forEach(function (r, j) {
+      var yy = ry + lh * (j + 0.5);
+      if (r.dot) { ctx.beginPath(); ctx.arc(cx + pad + 4 * u, yy, 4 * u, 0, TAU); ctx.fillStyle = r.good ? '#5BF0A5' : '#FF8A7A'; ctx.fill(); }
+      ctx.fillStyle = '#FFFFFF'; ctx.fillText(r.s, cx + pad + 14 * u, yy + 0.5);
+    });
+    // like a tutorial card: a bar that runs out, and a tap ends it sooner
+    var fy = ry + rows.length * lh + 13 * u;
+    ctx.fillStyle = 'rgba(255,255,255,0.14)'; A.rr(ctx, cx + pad, fy - 2 * u, cw * 0.42, 4 * u, 2 * u); ctx.fill();
+    ctx.fillStyle = '#FFD86B'; A.rr(ctx, cx + pad, fy - 2 * u, Math.max(4 * u, cw * 0.42 * clamp(n.t / n.len, 0, 1)), 4 * u, 2 * u); ctx.fill();
+    ctx.textAlign = 'right'; ctx.font = font(800, 12.5 * u); ctx.fillStyle = 'rgba(255,216,107,0.9)';
+    ctx.fillText('Tap to skip', cx + cw - pad, fy);
     ctx.restore();
   }
 
@@ -1847,6 +2133,7 @@
     if (Math.abs(tgt - hdrK) < 0.01) hdrK = tgt;
     drawWorld();
     drawGut();
+    drawNight();
     drawHud();
     drawLesson();
   }
@@ -2011,7 +2298,7 @@
   }
 
   /* ---------------- input ---------------- */
-  function tap() { if (st.lesson) advanceLesson(); else jump(); }
+  function tap() { if (st.lesson) advanceLesson(); else if (st.night) skipNight(); else jump(); }
   cv.addEventListener('pointerdown', function (e) {
     e.preventDefault();
     audioOn();
@@ -2096,6 +2383,7 @@
     state: function () { return st; }, start: start, jump: jump, tap: tap, layout: function () { return L; },
     setTraining: setTraining, training: function () { return training; }, FAST: FAST, STOMACH: STOMACH, GOALS: GOALS,
     setPaused: setPaused, paused: function () { return userPaused; }, draw: draw, announce: announce, setAutoPause: function (v) { autoPause = !!v; }, settle: function () { hdrK = showDetail() ? 1 : 0; draw(); }, openSci: openSci, closeSci: closeSci, breakdown: breakdown,
+    night: function () { return st.night; }, skipNight: skipNight, view: function () { return GV; },
     step: function (sec) { for (var t = 0; t < sec; t += 1 / 30) update(1 / 30); },
     feed: function (id) { arrive(S.FOOD_BY_ID[id]); st.eaten[id] = (st.eaten[id] || 0) + 1; }
   };

@@ -367,7 +367,8 @@
     var skin = mix('#F2BE94', '#C5CCA4', clamp((0.5 - h) / 0.42, 0, 1));
     var ph = o.phase;
     var air = o.air;
-    var bounce = air ? 0 : Math.abs(Math.sin(ph)) * (1.8 + 2.2 * h);
+    var rest = air ? 0 : clamp(o.rest || 0, 0, 1); // 1 = standing still for the night
+    var bounce = air ? 0 : Math.abs(Math.sin(ph)) * (1.8 + 2.2 * h) * (1 - rest);
     var hipY = -23 - bounce, hipX = 0;
     var amp = 0.62 + 0.3 * h;
     var s1 = Math.sin(ph), s2 = -s1;
@@ -380,7 +381,12 @@
       a1 = s1 * amp; b1 = a1 - (0.25 + 0.95 * Math.max(0, -Math.cos(ph)));
       a2 = s2 * amp; b2 = a2 - (0.25 + 0.95 * Math.max(0, Math.cos(ph)));
     }
-    var lean = 0.12 + 0.16 * sick;
+    if (rest > 0) {
+      // standing: legs nearly straight, feet a little apart
+      a1 += (0.08 - a1) * rest; b1 += (0.02 - b1) * rest;
+      a2 += (-0.08 - a2) * rest; b2 += (-0.12 - b2) * rest;
+    }
+    var lean = (0.12 + 0.16 * sick) * (1 - 0.8 * rest);
     var pants = '#4B5A94';
 
     // far leg
@@ -390,11 +396,11 @@
     c.save();
     c.translate(hipX, hipY); c.rotate(lean);
     // far arm
-    var armA = air ? -1.9 : s1 * 0.9;
-    var fa = limb(c, 1, -20, armA, 8, armA + 1.25, 8, 4.6, '#DCE3F1');
+    var armA = air ? -1.9 : s1 * 0.9 * (1 - rest) + 0.18 * rest;
+    var fa = limb(c, 1, -20, armA, 8, armA + 1.25 - 0.85 * rest, 8, 4.6, '#DCE3F1');
     c.beginPath(); c.arc(fa[0], fa[1], 2.6, 0, TAU); fs(c, skin, 1.2);
     // coat tail
-    var flap = air ? -5 : Math.sin(ph * 2) * 2;
+    var flap = air ? -5 : Math.sin(ph * 2) * 2 * (1 - rest);
     c.beginPath(); c.moveTo(-7.5, -16); c.quadraticCurveTo(-13, -4, -15, 5 + flap);
     c.lineTo(-3, 3); c.lineTo(4, -4); c.closePath(); fs(c, '#F2F5FB');
     // torso
@@ -420,7 +426,7 @@
     c.quadraticCurveTo(hx - 7, hy - 4, hx + 1, hy - 6.5);
     c.quadraticCurveTo(hx + 6, hy - 5, hx + 9.5, hy - 6.5); c.closePath(); fs(c, '#4A2F3C', 1.4);
     // pony tail
-    var tail = air ? -4 : Math.sin(ph * 2 + 1) * 2.5;
+    var tail = air ? -4 : Math.sin(ph * 2 + 1) * 2.5 * (1 - rest);
     c.beginPath(); c.moveTo(hx - 11, hy - 3); c.quadraticCurveTo(hx - 19, hy - 4 + tail, hx - 18, hy + 6 + tail);
     c.quadraticCurveTo(hx - 13, hy + 3, hx - 10, hy + 3); c.closePath(); fs(c, '#4A2F3C', 1.4);
     // face
@@ -443,8 +449,8 @@
     }
 
     // near arm
-    var armB = air ? 2.4 : s2 * 0.9;
-    var na = limb(c, 0, -20, armB, 8, armB + 1.25, 8, 4.8, '#FFFFFF');
+    var armB = air ? 2.4 : s2 * 0.9 * (1 - rest) + 0.04 * rest;
+    var na = limb(c, 0, -20, armB, 8, armB + 1.25 - 0.85 * rest, 8, 4.8, '#FFFFFF');
     c.beginPath(); c.arc(na[0], na[1], 2.8, 0, TAU); fs(c, skin, 1.2);
     c.restore();
 
